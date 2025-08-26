@@ -2,7 +2,7 @@ import axios from "axios";
 
 export const createPeerConnection = async () => {
 
-  const res = await axios.get(`${import.meta.env.VITE_API_URL}/turn/get-credentials`);
+  const res = await axios.get(`${import.meta.env.VITE_BACKEND_URL}/turn/get-credentials`);
 
   const config: RTCConfiguration = {
     iceServers: [
