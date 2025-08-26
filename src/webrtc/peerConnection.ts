@@ -1,6 +1,14 @@
-export const createPeerConnection = () => {
+import axios from "axios";
+
+export const createPeerConnection = async () => {
+
+  const res = await axios.get(`${import.meta.env.VITE_API_URL}/turn/get-credentials`);
+
   const config: RTCConfiguration = {
-    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+    iceServers: [
+      res.data,
+      { urls: 'stun:stun.l.google.com:19302' },
+    ],
   };
 
   const connection = new RTCPeerConnection(config);

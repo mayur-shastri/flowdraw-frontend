@@ -72,7 +72,7 @@ export const useWebsocketSignaling = () => {
             });
 
             socket.on('signal', async ({ from, signalType, data }) => {
-                const conn = getOrCreateConnection(from);
+                const conn = await getOrCreateConnection(from);
 
                 if (signalType === 'offer') {
                     await conn.setRemoteDescription(new RTCSessionDescription(data));
@@ -124,10 +124,10 @@ export const useWebsocketSignaling = () => {
         };
     }, [currentDiagramId]);
 
-    const getOrCreateConnection = (remotePeerId: string): RTCPeerConnection => {
+    const getOrCreateConnection = async (remotePeerId: string): Promise<RTCPeerConnection> => {
         if (peerConnectionsRef.current[remotePeerId]) return peerConnectionsRef.current[remotePeerId];
 
-        const conn = createPeerConnection();
+        const conn = await createPeerConnection();
 
         conn.ondatachannel = (event) => {
             const channel = event.channel;
@@ -151,7 +151,7 @@ export const useWebsocketSignaling = () => {
     };
 
     const createOffer = async (remotePeerId: string) => {
-        const conn = getOrCreateConnection(remotePeerId);
+        const conn = await getOrCreateConnection(remotePeerId);
 
         if (conn.signalingState !== "stable") {
             console.log(`Connection with ${remotePeerId} not stable, skipping offer.`);
