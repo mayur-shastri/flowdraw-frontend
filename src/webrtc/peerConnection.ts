@@ -6,8 +6,8 @@ export const createPeerConnection = async () => {
 
   const config: RTCConfiguration = {
     iceServers: [
-      res.data,
       { urls: 'stun:stun.l.google.com:19302' },
+      res.data,
     ],
   };
 
