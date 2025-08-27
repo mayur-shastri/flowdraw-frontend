@@ -18,6 +18,9 @@ export const useWebsocketSignaling = () => {
     const peerColorRef = useRef<string>("");
     const peerNameRef = useRef<string>("");
 
+    // --- FIX: Add a ref to queue incoming ICE candidates ---
+    const iceCandidateQueuesRef = useRef<Record<string, RTCIceCandidateInit[]>>({});
+
     const navigate = useNavigate();
 
     useEffect(() => {
@@ -33,7 +36,6 @@ export const useWebsocketSignaling = () => {
                 let { data: { session }, error } = await supabase.auth.getSession();
 
                 if (!session || error) {
-                    // Try to refresh session
                     const { data: refreshedData, error: refreshError } = await supabase.auth.refreshSession();
                     if (refreshError || !refreshedData.session) {
                         toast.error("You are not logged in!");
@@ -61,7 +63,6 @@ export const useWebsocketSignaling = () => {
                 peerNameRef.current = peerName;
                 peerColorRef.current = peerColor;
 
-                // Start peer connection with each existing peer
                 for (const remotePeerId of peers) {
                     await createOffer(remotePeerId);
                 }
@@ -76,6 +77,10 @@ export const useWebsocketSignaling = () => {
 
                 if (signalType === 'offer') {
                     await conn.setRemoteDescription(new RTCSessionDescription(data));
+                    
+                    // --- FIX: Process queued candidates after setting description ---
+                    await processIceCandidateQueue(from);
+
                     const answer = await conn.createAnswer();
                     await conn.setLocalDescription(answer);
 
@@ -88,20 +93,33 @@ export const useWebsocketSignaling = () => {
                 }
 
                 if (signalType === 'answer') {
-
                     if (conn.signalingState !== 'have-local-offer') {
-                        console.warn(`Unexpected signaling state (${conn.signalingState}) when receiving answer from ${peerIdRef}. Skipping setRemoteDescription.`);
+                        console.warn(`Unexpected signaling state (${conn.signalingState}) when receiving answer from ${from}. Skipping setRemoteDescription.`);
                         return;
                     }
-
                     await conn.setRemoteDescription(new RTCSessionDescription(data));
+
+                    // --- FIX: Process queued candidates after setting description ---
+                    await processIceCandidateQueue(from);
                 }
 
                 if (signalType === 'ice-candidate') {
+                    // --- FIX: Buffer candidate if remote description is not yet set ---
+                    if (!conn.remoteDescription) {
+                        // Initialize queue if it doesn't exist
+                        if (!iceCandidateQueuesRef.current[from]) {
+                            iceCandidateQueuesRef.current[from] = [];
+                        }
+                        iceCandidateQueuesRef.current[from].push(data);
+                        return;
+                    }
+                    // --- End of Fix ---
+
                     try {
                         await conn.addIceCandidate(new RTCIceCandidate(data));
                     } catch (err) {
-                        toast.error('Failed to add ICE candidate:' + err);
+                        // This error is now less likely, but good to keep for debugging
+                        toast.error('Failed to add ICE candidate:' + (err as Error).message);
                     }
                 }
             });
@@ -110,6 +128,7 @@ export const useWebsocketSignaling = () => {
                 peerConnectionsRef.current[peerId]?.close();
                 delete peerConnectionsRef.current[peerId];
                 delete dataChannelsRef.current[peerId];
+                delete iceCandidateQueuesRef.current[peerId]; // Clean up queue
             });
 
         }
@@ -121,8 +140,27 @@ export const useWebsocketSignaling = () => {
             Object.values(peerConnectionsRef.current).forEach(conn => conn.close());
             peerConnectionsRef.current = {};
             dataChannelsRef.current = {};
+            iceCandidateQueuesRef.current = {}; // Clean up queue on unmount
         };
     }, [currentDiagramId]);
+
+    // --- FIX: New helper function to process the queue ---
+    const processIceCandidateQueue = async (remotePeerId: string) => {
+        const conn = peerConnectionsRef.current[remotePeerId];
+        const queue = iceCandidateQueuesRef.current[remotePeerId];
+
+        if (conn && queue && queue.length > 0) {
+            for (const candidate of queue) {
+                try {
+                    await conn.addIceCandidate(new RTCIceCandidate(candidate));
+                } catch (err) {
+                    console.error("Error processing queued ICE candidate:", err);
+                }
+            }
+            // Clear the queue after processing
+            iceCandidateQueuesRef.current[remotePeerId] = [];
+        }
+    };
 
     const getOrCreateConnection = async (remotePeerId: string): Promise<RTCPeerConnection> => {
         if (peerConnectionsRef.current[remotePeerId]) return peerConnectionsRef.current[remotePeerId];
@@ -147,7 +185,6 @@ export const useWebsocketSignaling = () => {
 
         peerConnectionsRef.current[remotePeerId] = conn;
         return conn;
-
     };
 
     const createOffer = async (remotePeerId: string) => {
