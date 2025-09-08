@@ -38,7 +38,7 @@ function DrawingApp() {
     const { currentDiagramId } = useDiagramContext();
     const navigate = useNavigate();
 
-    const {peerConnectionsRef, peerIdRef, dataChannelsRef, peerColorRef, peerNameRef} = useWebsocketSignaling();
+    const { peerConnectionsRef, peerIdRef, dataChannelsRef, peerColorRef, peerNameRef } = useWebsocketSignaling();
 
     const [loading, setLoading] = useState<boolean>(true);
 
@@ -346,12 +346,45 @@ function DrawingApp() {
     }, [currentDiagramId]);
 
     useEffect(() => {
+
+        const handleTouchStart = (e: TouchEvent) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const mouseEvent = new MouseEvent("mousedown", {
+                clientX: touch.clientX,
+                clientY: touch.clientY,
+            });
+            handleMouseDown(mouseEvent);
+        };
+
+        const handleTouchMove = (e: TouchEvent) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const mouseEvent = new MouseEvent("mousemove", {
+                clientX: touch.clientX,
+                clientY: touch.clientY,
+            });
+            handleMouseMove(mouseEvent);
+        };
+
+        const handleTouchEnd = (e: TouchEvent) => {
+            e.preventDefault();
+            handleMouseUp();
+        };
+
         window.addEventListener('wheel', handleWheel, { passive: false });
         window.addEventListener('keydown', handleKeyDown);
         window.addEventListener('keyup', handleKeyUp);
         window.addEventListener('mousedown', handleMouseDown);
         window.addEventListener('mousemove', handleMouseMove);
         window.addEventListener('mouseup', handleMouseUp);
+
+        window.addEventListener('touchstart', handleTouchStart, { passive: false });
+        window.addEventListener('touchmove', handleTouchMove, { passive: false });
+        window.addEventListener('touchend', handleTouchEnd);
+        window.addEventListener('touchcancel', handleTouchEnd);
+
+
         return () => {
             window.removeEventListener('wheel', handleWheel);
             window.removeEventListener('keydown', handleKeyDown);
@@ -359,8 +392,20 @@ function DrawingApp() {
             window.removeEventListener('mousedown', handleMouseDown);
             window.removeEventListener('mousemove', handleMouseMove);
             window.removeEventListener('mouseup', handleMouseUp);
+
+            window.removeEventListener('touchstart', handleTouchStart);
+            window.removeEventListener('touchmove', handleTouchMove);
+            window.removeEventListener('touchend', handleTouchEnd);
+            window.removeEventListener('touchcancel', handleTouchEnd);
+
         };
-    }, [handleWheel, handleKeyDown, handleKeyUp, handleMouseDown, handleMouseMove, handleMouseUp]);
+    }, [handleWheel,
+        handleKeyDown,
+        handleKeyUp,
+        handleMouseDown,
+        handleMouseMove,
+        handleMouseUp,
+    ]);
 
     return (
         loading ? <Loading /> :
@@ -421,7 +466,7 @@ function DrawingApp() {
                         canUndo={undoStack.length > 0}
                         canRedo={redoStack.length > 0}
                     />
-                    <ButtonGroup diagramTitle={diagramTitle}/>
+                    <ButtonGroup diagramTitle={diagramTitle} />
                     <ZoomPanel />
                 </div>
             </CanvasProvider>
