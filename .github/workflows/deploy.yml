@@ -1,0 +1,63 @@
+# FlowDraw frontend: build -> push GHCR -> deploy on VPS -> smoke check.
+# Secrets (repo Settings -> Secrets and variables -> Actions -> Secrets):
+#   VPS_HOST, VPS_USER, VPS_SSH_KEY (private half of a dedicated CI keypair;
+#   public half installed in the VPS deploy user's authorized_keys),
+#   VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY (baked into the bundle).
+# Variables (same page -> Variables tab):
+#   BACKEND_URL (baked as VITE_BACKEND_URL; default below is the IP-phase
+#   value — flip to https://flowdraw.mayurshastri.xyz once DNS resolves),
+#   SITE_URL (public site for the smoke check; flip to the domain at §5).
+
+name: Build and deploy frontend
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  BACKEND_URL: ${{ vars.BACKEND_URL || 'http://129.121.187.75' }}
+  SITE_URL: ${{ vars.SITE_URL || 'http://129.121.187.75' }}
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/mayur-shastri/flowdraw-frontend:main
+            ghcr.io/mayur-shastri/flowdraw-frontend:${{ github.sha }}
+          build-args: |
+            VITE_BACKEND_URL=${{ env.BACKEND_URL }}
+            VITE_SUPABASE_URL=${{ secrets.VITE_SUPABASE_URL }}
+            VITE_SUPABASE_ANON_KEY=${{ secrets.VITE_SUPABASE_ANON_KEY }}
+
+      - name: Deploy on VPS
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          envs: SITE_URL
+          script: |
+            set -e
+            cd /opt/flowdraw
+            docker compose pull web
+            docker compose up -d web
+            sleep 5
+            curl -sf "$SITE_URL"/ | grep -q '<!DOCTYPE html'
+            echo "web smoke check passed"
