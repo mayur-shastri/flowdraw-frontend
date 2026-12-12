@@ -2,7 +2,7 @@
 # Secrets (repo Settings -> Secrets and variables -> Actions -> Secrets):
 #   VPS_HOST, VPS_USER, VPS_SSH_KEY (private half of a dedicated CI keypair;
 #   public half installed in the VPS deploy user's authorized_keys),
-#   VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY (baked into the bundle).
+#   VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY (baked into the bundle).
 # Variables (same page -> Variables tab, optional):
 #   BACKEND_URL (baked as VITE_BACKEND_URL), SITE_URL (smoke-check target).
 #   Both default to the production domain below.
@@ -43,7 +43,7 @@ jobs:
           build-args: |
             VITE_BACKEND_URL=${{ env.BACKEND_URL }}
             VITE_SUPABASE_URL=${{ secrets.VITE_SUPABASE_URL }}
-            VITE_SUPABASE_ANON_KEY=${{ secrets.VITE_SUPABASE_ANON_KEY }}
+            VITE_SUPABASE_PUBLISHABLE_KEY=${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
 
       - name: Deploy on VPS
         uses: appleboy/ssh-action@v1
