@@ -59,5 +59,5 @@ jobs:
             docker compose pull web
             docker compose up -d web
             sleep 5
-            curl -sf "$SITE_URL"/ | grep -q '<!DOCTYPE html'
+            curl -sf "$SITE_URL"/ | grep -qi '<!doctype html'
             echo "web smoke check passed"
