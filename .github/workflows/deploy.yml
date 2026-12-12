@@ -3,10 +3,9 @@
 #   VPS_HOST, VPS_USER, VPS_SSH_KEY (private half of a dedicated CI keypair;
 #   public half installed in the VPS deploy user's authorized_keys),
 #   VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY (baked into the bundle).
-# Variables (same page -> Variables tab):
-#   BACKEND_URL (baked as VITE_BACKEND_URL; default below is the IP-phase
-#   value — flip to https://flowdraw.mayurshastri.xyz once DNS resolves),
-#   SITE_URL (public site for the smoke check; flip to the domain at §5).
+# Variables (same page -> Variables tab, optional):
+#   BACKEND_URL (baked as VITE_BACKEND_URL), SITE_URL (smoke-check target).
+#   Both default to the production domain below.
 
 name: Build and deploy frontend
 
@@ -19,8 +18,8 @@ permissions:
   packages: write
 
 env:
-  BACKEND_URL: ${{ vars.BACKEND_URL || 'http://129.121.187.75' }}
-  SITE_URL: ${{ vars.SITE_URL || 'http://129.121.187.75' }}
+  BACKEND_URL: ${{ vars.BACKEND_URL || 'https://flowdraw.mayurshastri.xyz' }}
+  SITE_URL: ${{ vars.SITE_URL || 'https://flowdraw.mayurshastri.xyz' }}
 
 jobs:
   build-and-deploy:
@@ -52,12 +51,12 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          envs: SITE_URL
           script: |
             set -e
             cd /opt/flowdraw
             docker compose pull web
             docker compose up -d web
             sleep 5
-            curl -sf "$SITE_URL"/ | grep -qi '<!doctype html'
+            echo "smoke check against: ${{ env.SITE_URL }}"
+            curl -sf "${{ env.SITE_URL }}"/ | grep -qi '<!doctype html>'
             echo "web smoke check passed"
