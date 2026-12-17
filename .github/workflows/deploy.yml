@@ -33,6 +33,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Verify build secrets present
+        run: |
+          test -n "${{ secrets.VITE_SUPABASE_URL }}" || { echo "VITE_SUPABASE_URL secret is empty"; exit 1; }
+          test -n "${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}" || { echo "VITE_SUPABASE_PUBLISHABLE_KEY secret is empty"; exit 1; }
+
       - uses: docker/build-push-action@v6
         with:
           context: .
