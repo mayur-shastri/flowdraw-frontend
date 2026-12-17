@@ -1,4 +1,10 @@
 import { ArrowElement, DrawElement, Point, Connection } from "../../types";
+import { resolveAnchor } from "../../utils/anchors";
+import { createStableRouter } from "../../utils/orthogonalRouter";
+
+// One hysteresis cache for all connectors: plain points only, so it can
+// never leak into undo, persistence, or collaboration.
+const stableRouter = createStableRouter();
 
 export const renderArrow = (
     ctx: CanvasRenderingContext2D,
@@ -25,14 +31,24 @@ export const renderArrow = (
     const startOutside = getPointOutsideElement(startElement, startPoint, endPoint, startSide);
     const endOutside = getPointOutsideElement(endElement, endPoint, startPoint, endSide);
 
-    const controlPoints = calculateSmartControlPoints(
-        startOutside,
-        endOutside,
-        startElement || null,
-        endElement || null,
-        startSide,
-        endSide,
-    );
+    const obstacles = elements
+      .filter(
+        (el) =>
+          !el.isDeleted &&
+          el.id !== conn?.startElementId &&
+          el.id !== conn?.endElementId &&
+          el.type !== "arrow" &&
+          el.type !== "line"
+      )
+      .map((el) => ({ x: el.x, y: el.y, width: el.width, height: el.height }));
+    const controlPoints = stableRouter({
+      key: element.id,
+      start: startOutside,
+      end: endOutside,
+      startSide,
+      endSide,
+      obstacles,
+    });
 
     // --- Draw Sharp Path ---
     ctx.beginPath();
@@ -99,131 +115,35 @@ function getPointOutsideElement(
     forceSide?: 'top' | 'bottom' | 'left' | 'right'
 ): Point {
     if (!element) return fromPoint;
-    const { x, y, width, height } = element;
     const padding = 6;
+
+    // Single anchor resolver: real per-type geometry. The clearance offset
+    // keeps the historical axis-aligned behavior for stored sides.
+    const base = resolveAnchor(element, {
+        side: forceSide ?? undefined,
+        toward: toPoint,
+    });
 
     switch (forceSide) {
         case 'top':
-            return { x: x + width / 2, y: y - padding };
+            return { x: base.x, y: base.y - padding };
         case 'bottom':
-            return { x: x + width / 2, y: y + height + padding };
+            return { x: base.x, y: base.y + padding };
         case 'left':
-            return { x: x - padding, y: y + height / 2 };
+            return { x: base.x - padding, y: base.y };
         case 'right':
-            return { x: x + width + padding, y: y + height / 2 };
+            return { x: base.x + padding, y: base.y };
         default: {
-            // fallback to geometric vector logic
-            const cx = x + width / 2;
-            const cy = y + height / 2;
-            const dx = toPoint.x - cx;
-            const dy = toPoint.y - cy;
-            const len = Math.sqrt(dx * dx + dy * dy) || 1;
-            const nx = dx / len;
-            const ny = dy / len;
-
-            const sides = [
-                { x1: x - padding, y1: y - padding, x2: x + width + padding, y2: y - padding }, // top
-                { x1: x + width + padding, y1: y - padding, x2: x + width + padding, y2: y + height + padding }, // right
-                { x1: x + width + padding, y1: y + height + padding, x2: x - padding, y2: y + height + padding }, // bottom
-                { x1: x - padding, y1: y + height + padding, x2: x - padding, y2: y - padding }, // left
-            ];
-            for (const side of sides) {
-                const intersect = lineIntersection(
-                    cx, cy, cx + nx * 9999, cy + ny * 9999,
-                    side.x1, side.y1, side.x2, side.y2
-                );
-                if (intersect) return intersect;
-            }
-        }
-            return fromPoint;
-    }
-}
-
-// Returns intersection point of two lines, or null if parallel
-function lineIntersection(
-    x1: number, y1: number, x2: number, y2: number,
-    x3: number, y3: number, x4: number, y4: number
-): { x: number, y: number } | null {
-    const denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
-    if (denom === 0) return null;
-    const px = ((x1 * y2 - y1 * x2) * (x3 - x4) - (x1 - x2) * (x3 * y4 - y3 * x4)) / denom;
-    const py = ((x1 * y2 - y1 * x2) * (y3 - y4) - (y1 - y2) * (x3 * y4 - y3 * x4)) / denom;
-    // Check if intersection is within the segment
-    if (
-        Math.min(x3, x4) - 0.1 <= px && px <= Math.max(x3, x4) + 0.1 &&
-        Math.min(y3, y4) - 0.1 <= py && py <= Math.max(y3, y4) + 0.1
-    ) {
-        return { x: px, y: py };
-    }
-    return null;
-}
-
-function calculateSmartControlPoints(
-    start: Point,
-    end: Point,
-    startElement: DrawElement | null,
-    endElement: DrawElement | null,
-    startSide: 'top' | 'right' | 'left' | 'bottom' | null,
-    endSide: 'top' | 'right' | 'left' | 'bottom' | null,
-): Point[] {
-    
-    const OFFSET = 15;
-    const controlPoints: Point[] = [];
-
-    const midX = (start.x + end.x) / 2;
-    const midY = (start.y + end.y) / 2;
-
-    const add = (pt: Point) => controlPoints.push(pt);
-
-
-    if (!startElement && !endElement) {
-        return controlPoints;
-    }
-    // Always start with an outward OFFSET from start side
-    if (startSide === 'top') {
-        add({ x: start.x, y: start.y - OFFSET });
-    } else if (startSide === 'bottom') {
-        add({ x: start.x, y: start.y + OFFSET });
-    } else if (startSide === 'left') {
-        add({ x: start.x - OFFSET, y: start.y });
-    } else if (startSide === 'right') {
-        add({ x: start.x + OFFSET, y: start.y });
-    }
-
-    // Now determine routing based on both sides
-    if (startSide === 'top' || startSide === 'bottom') {
-        if (endSide === 'top' || endSide === 'bottom') {
-            // Vertical→Vertical
-            add({ x: midX, y: controlPoints[controlPoints.length - 1]!.y }); // Horizontal
-            add({ x: midX, y: end.y + (endSide === 'top' ? -OFFSET : OFFSET) }); // Vertical toward end
-        } else {
-            // Vertical→Horizontal
-            add({ x: end.x + (endSide === 'left' ? -OFFSET : OFFSET), y: controlPoints[controlPoints.length - 1]!.y });
-            add({ x: end.x + (endSide === 'left' ? -OFFSET : OFFSET), y: end.y });
-        }
-    } else if (startSide === 'left' || startSide === 'right') {
-        if (endSide === 'left' || endSide === 'right') {
-            // Horizontal→Horizontal
-            add({ x: controlPoints[controlPoints.length - 1]!.x, y: midY }); // Vertical
-            add({ x: end.x + (endSide === 'left' ? -OFFSET : OFFSET), y: midY });
-        } else {
-            // Horizontal→Vertical
-            add({ x: controlPoints[controlPoints.length - 1]!.x, y: end.y + (endSide === 'top' ? -OFFSET : OFFSET) });
+            // No stored side: push out from the resolved boundary point
+            // along the exit direction.
+            const cx = element.x + element.width / 2;
+            const cy = element.y + element.height / 2;
+            const dx = base.x - cx;
+            const dy = base.y - cy;
+            const m = Math.hypot(dx, dy) || 1;
+            return { x: base.x + (dx / m) * padding, y: base.y + (dy / m) * padding };
         }
     }
-
-    // Final approach to end with OFFSET
-    if (endSide === 'top') {
-        add({ x: end.x, y: end.y - OFFSET });
-    } else if (endSide === 'bottom') {
-        add({ x: end.x, y: end.y + OFFSET });
-    } else if (endSide === 'left') {
-        add({ x: end.x - OFFSET, y: end.y });
-    } else if (endSide === 'right') {
-        add({ x: end.x + OFFSET, y: end.y });
-    }
-
-    return controlPoints;
 }
 
 function drawModernArrowhead(
