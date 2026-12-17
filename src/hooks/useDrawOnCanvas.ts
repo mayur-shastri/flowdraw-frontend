@@ -3,6 +3,7 @@ import { getRotatedCorners } from '../utils/geometry';
 import { DrawElement } from '../types';
 import { defaultStyle } from '../constants';
 import { useRender } from './useRender/useRender';
+import { getConnectionHandlePositions } from '../utils/connectionHandles';
 
 export function useDrawOnCanvas(canvasRef: React.RefObject<HTMLCanvasElement>, isDrawing: boolean, currentElement : DrawElement | null) {
   const {
@@ -168,6 +169,21 @@ export function useDrawOnCanvas(canvasRef: React.RefObject<HTMLCanvasElement>, i
           Math.PI * 2
         );
         ctx.fill();
+        ctx.restore();
+      }
+
+      // Connection handles: grab points for starting a connector.
+      if (tool === 'arrow' && !hoveredElement.isDeleted) {
+        ctx.save();
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#4285f4';
+        ctx.lineWidth = 2 / scale;
+        for (const handle of getConnectionHandlePositions(hoveredElement)) {
+          ctx.beginPath();
+          ctx.arc(handle.position.x, handle.position.y, 6 / scale, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
         ctx.restore();
       }
     }

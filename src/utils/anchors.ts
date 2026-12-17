@@ -11,6 +11,21 @@ export interface AnchorQuery {
   toward?: Point | null;
 }
 
+/**
+ * Which side of a shape a pointer favors, from the shape center.
+ * Matches the historical creation-time heuristic; kept as the single copy.
+ */
+export function inferSide(element: DrawElement, point: Point): AnchorSide {
+  const cx = element.x + element.width / 2;
+  const cy = element.y + element.height / 2;
+  const dx = point.x - cx;
+  const dy = point.y - cy;
+  if (Math.abs(dx) > Math.abs(dy)) {
+    return dx > 0 ? "right" : "left";
+  }
+  return dy > 0 ? "bottom" : "top";
+}
+
 const SIDE_DIRS: Record<AnchorSide, [number, number]> = {
   top: [0, -1],
   bottom: [0, 1],

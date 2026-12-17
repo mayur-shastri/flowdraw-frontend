@@ -14,6 +14,8 @@ import { useWebRTC } from '../../hooks/useWebRTC';
 import { renderPeerStates } from '../../hooks/useRender/renderPeerStates';
 import PeerCursor from '../DrawingApp/PeerCursor/PeerCursor';
 import { drawCurrentElement } from '../../utils/drawCurrentElement';
+import { inferSide } from '../../utils/anchors';
+import { findConnectionHandleAt, shouldCommitArrow } from '../../utils/connectionHandles';
 
 const Canvas: React.FC = () => {
 
@@ -294,6 +296,22 @@ const Canvas: React.FC = () => {
       return;
     }
 
+    // Connector creation from a connection handle wins over move/resize.
+    if (tool === 'arrow') {
+      const handleHit = findConnectionHandleAt(elements, point, 10 / scale);
+      if (handleHit) {
+        setSelectedElementIds([]);
+        setIsDrawing(true);
+        const newElement = createElement('arrow', handleHit.position);
+        if (newElement) {
+          (newElement as ArrowElement).startSide = handleHit.side;
+          setCurrentElement(newElement);
+        }
+        setArrowStartPoint({ point: handleHit.position, elementId: handleHit.elementId });
+        return;
+      }
+    }
+
     const clickedElement = findElementAtPosition(point);
     if (selectedElementIds.length > 0 && clickedElement && selectedElementIds.includes(clickedElement.id)) {
       setIsTranslating(true);
@@ -349,6 +367,19 @@ const Canvas: React.FC = () => {
       }
     } else {
       setSelectedElementIds([]);
+      // Recompute the arrow start snap here instead of trusting hover state,
+      // so a press without a preceding hover still attaches correctly.
+      if (tool === 'arrow') {
+        const underCursor = findElementAtPosition(point);
+        if (underCursor && !underCursor.isDeleted) {
+          const snap = calculateClosestBoundaryPoint(underCursor, point);
+          setArrowStartPoint(
+            snap ? { point: snap, elementId: underCursor.id } : { point, elementId: undefined }
+          );
+        } else {
+          setArrowStartPoint({ point, elementId: undefined });
+        }
+      }
       const newElement = createElement(tool, point);
       if (newElement) setCurrentElement(newElement);
     }
@@ -372,11 +403,9 @@ const Canvas: React.FC = () => {
           setHoveredElement(elementUnderCursor);
           // Calculate the closest point on the element's boundary to the cursor
           const closestPoint = calculateClosestBoundaryPoint(elementUnderCursor, currentPoint);
-          setArrowStartPoint(prev => {
-            return {
-              point: closestPoint,
-              elementId: hoveredElement?.id
-            };
+          setArrowStartPoint({
+            point: closestPoint,
+            elementId: elementUnderCursor.id
           });
         } else {
           setHoveredElement(null);
@@ -389,11 +418,9 @@ const Canvas: React.FC = () => {
           setHoveredElement(elementUnderCursor);
           // Calculate the closest point on the element's boundary to the cursor
           const closestPoint = calculateClosestBoundaryPoint(elementUnderCursor, currentPoint);
-          setArrowEndPoint(prev => {
-            return {
-              point: closestPoint,
-              elementId: hoveredElement?.id
-            };
+          setArrowEndPoint({
+            point: closestPoint,
+            elementId: elementUnderCursor.id
           });
         } else {
           setHoveredElement(null);
@@ -468,7 +495,11 @@ const Canvas: React.FC = () => {
     }
 
     redrawCanvas();
-    drawCurrentElement(currentElement, canvasRef, panOffset, scale, selectedElementIds);
+    drawCurrentElement(currentElement, canvasRef, panOffset, scale, selectedElementIds, {
+      elements,
+      start: arrowStartPoint,
+      end: arrowEndPoint,
+    });
   };
 
   const updateElement = (element: DrawElement, currentPoint: Point, startPoint: Point): DrawElement => {
@@ -544,7 +575,9 @@ const Canvas: React.FC = () => {
   const handleMouseUp = (event: React.MouseEvent<HTMLCanvasElement>) => {
 
     if (isDrawing && tool === 'arrow' && currentElement?.type === 'arrow') {
-      const newArrow = { ...currentElement } as ArrowElement;
+      // Commit release-exact geometry: the pointer may have moved since the
+      // last mousemove render.
+      const newArrow = updateElement({ ...currentElement }, getCoordinates(event), startPoint) as ArrowElement;
       const connectionId = generateId();
       newArrow.connectionId = connectionId;
 
@@ -565,15 +598,7 @@ const Canvas: React.FC = () => {
       if (arrowStartPoint?.elementId) {
         const startElement = elements.find(el => el.id === arrowStartPoint.elementId);
         if (startElement) {
-          const dx = arrowStartPoint.point.x - (startElement.x + startElement.width / 2);
-          const dy = arrowStartPoint.point.y - (startElement.y + startElement.height / 2);
-          let startSide: 'top' | 'bottom' | 'left' | 'right' = 'top';
-          if (Math.abs(dx) > Math.abs(dy)) {
-            startSide = dx > 0 ? 'right' : 'left';
-          } else {
-            startSide = dy > 0 ? 'bottom' : 'top';
-          }
-          newArrow.startSide = startSide;
+          newArrow.startSide = inferSide(startElement, arrowStartPoint.point);
           newConnection.startElementId = startElement.id;
           newConnection.startAngle = Math.atan2(
             arrowStartPoint.point.y - (startElement.y + startElement.height / 2),
@@ -595,15 +620,7 @@ const Canvas: React.FC = () => {
       if (arrowEndPoint?.elementId) {
         const endElement = elements.find(el => el.id === arrowEndPoint.elementId);
         if (endElement) {
-          const dx = arrowEndPoint.point.x - (endElement.x + endElement.width / 2);
-          const dy = arrowEndPoint.point.y - (endElement.y + endElement.height / 2);
-          let endSide: 'top' | 'bottom' | 'left' | 'right' = 'top';
-          if (Math.abs(dx) > Math.abs(dy)) {
-            endSide = dx > 0 ? 'right' : 'left';
-          } else {
-            endSide = dy > 0 ? 'bottom' : 'top';
-          }
-          newArrow.endSide = endSide;
+          newArrow.endSide = inferSide(endElement, arrowEndPoint.point);
           newConnection.endElementId = endElement.id;
           newConnection.endAngle = Math.atan2(
             arrowEndPoint.point.y - (endElement.y + endElement.height / 2),
@@ -619,6 +636,16 @@ const Canvas: React.FC = () => {
             )
           );
         }
+      }
+
+      // Drop accidental clicks: free endpoints need a real drag distance.
+      // Attached connectors always commit.
+      const attached = Boolean(newConnection.startElementId || newConnection.endElementId);
+      if (!shouldCommitArrow(newArrow.startPoint, newArrow.endPoint, attached, 4 / scale)) {
+        setCurrentElement(null);
+        setArrowStartPoint(null);
+        setArrowEndPoint(null);
+        return;
       }
 
       flushSync(() => {
@@ -674,6 +701,23 @@ const Canvas: React.FC = () => {
     }
   };
 
+  // Escape cancels an in-progress creation without leaving entities behind.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea') return;
+      if (currentElement && (tool === 'arrow' || isDrawing)) {
+        setCurrentElement(null);
+        setIsDrawing(false);
+        setArrowStartPoint(null);
+        setArrowEndPoint(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentElement, tool, isDrawing]);
+
   useEffect(() => {
     const resizeCanvas = () => {
       const canvas = canvasRef.current;
@@ -704,7 +748,11 @@ const Canvas: React.FC = () => {
   useEffect(() => {
     redrawCanvas();
     if (arrowStartPoint && arrowEndPoint) {
-      drawCurrentElement(currentElement, canvasRef, panOffset, scale, selectedElementIds);
+      drawCurrentElement(currentElement, canvasRef, panOffset, scale, selectedElementIds, {
+        elements,
+        start: arrowStartPoint,
+        end: arrowEndPoint,
+      });
     }
   }, [elements, scale, panOffset, selectionBox, hoveredElement, arrowStartPoint, arrowEndPoint, tool]);
 
