@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useCanvasContext } from "../contexts/CanvasContext/CanvasContext";
 import { TranslatingStartState } from "../types";
+import { resolveAnchor } from "../utils/anchors";
 
 export function useTranslateElements() {
   const {
@@ -56,16 +57,9 @@ export function useTranslateElements() {
           const startEl = prevElements.find(el => el.id === connection.startElementId);
           const endEl = prevElements.find(el => el.id === connection.endElementId);
 
-          const getConnectedPoint = (el, angle) => {
-            const cx = el.x + el.width / 2;
-            const cy = el.y + el.height / 2;
-            const radiusX = el.width / 2;
-            const radiusY = el.height / 2;
-            return {
-              x: cx + radiusX * Math.cos(angle),
-              y: cy + radiusY * Math.sin(angle),
-            };
-          };
+          // Single anchor resolver: real per-type geometry instead of the
+          // old ellipse-only approximation.
+          const getConnectedPoint = (el, angle) => resolveAnchor(el, { angle });
 
           const newStart = (startEl && selectedElementIds.includes(startEl.id) && connection.startAngle !== undefined)
             ? getConnectedPoint(startEl, connection.startAngle)

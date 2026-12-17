@@ -1,4 +1,5 @@
 import { ArrowElement, DrawElement, Point, Connection } from "../../types";
+import { resolveAnchor } from "../../utils/anchors";
 
 export const renderArrow = (
     ctx: CanvasRenderingContext2D,
@@ -99,43 +100,34 @@ function getPointOutsideElement(
     forceSide?: 'top' | 'bottom' | 'left' | 'right'
 ): Point {
     if (!element) return fromPoint;
-    const { x, y, width, height } = element;
     const padding = 6;
+
+    // Single anchor resolver: real per-type geometry. The clearance offset
+    // keeps the historical axis-aligned behavior for stored sides.
+    const base = resolveAnchor(element, {
+        side: forceSide ?? undefined,
+        toward: toPoint,
+    });
 
     switch (forceSide) {
         case 'top':
-            return { x: x + width / 2, y: y - padding };
+            return { x: base.x, y: base.y - padding };
         case 'bottom':
-            return { x: x + width / 2, y: y + height + padding };
+            return { x: base.x, y: base.y + padding };
         case 'left':
-            return { x: x - padding, y: y + height / 2 };
+            return { x: base.x - padding, y: base.y };
         case 'right':
-            return { x: x + width + padding, y: y + height / 2 };
+            return { x: base.x + padding, y: base.y };
         default: {
-            // fallback to geometric vector logic
-            const cx = x + width / 2;
-            const cy = y + height / 2;
-            const dx = toPoint.x - cx;
-            const dy = toPoint.y - cy;
-            const len = Math.sqrt(dx * dx + dy * dy) || 1;
-            const nx = dx / len;
-            const ny = dy / len;
-
-            const sides = [
-                { x1: x - padding, y1: y - padding, x2: x + width + padding, y2: y - padding }, // top
-                { x1: x + width + padding, y1: y - padding, x2: x + width + padding, y2: y + height + padding }, // right
-                { x1: x + width + padding, y1: y + height + padding, x2: x - padding, y2: y + height + padding }, // bottom
-                { x1: x - padding, y1: y + height + padding, x2: x - padding, y2: y - padding }, // left
-            ];
-            for (const side of sides) {
-                const intersect = lineIntersection(
-                    cx, cy, cx + nx * 9999, cy + ny * 9999,
-                    side.x1, side.y1, side.x2, side.y2
-                );
-                if (intersect) return intersect;
-            }
+            // No stored side: push out from the resolved boundary point
+            // along the exit direction.
+            const cx = element.x + element.width / 2;
+            const cy = element.y + element.height / 2;
+            const dx = base.x - cx;
+            const dy = base.y - cy;
+            const m = Math.hypot(dx, dy) || 1;
+            return { x: base.x + (dx / m) * padding, y: base.y + (dy / m) * padding };
         }
-            return fromPoint;
     }
 }
 

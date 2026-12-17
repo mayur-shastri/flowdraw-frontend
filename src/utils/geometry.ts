@@ -1,4 +1,5 @@
 import { ArrowElement, DrawElement, Point } from "../types";
+import { resolveAnchor } from "./anchors";
 
 export const getRotatedCorners = (element: DrawElement): Point[] => {
     const { x, y, width, height, angle = 0 } = element;
@@ -43,22 +44,20 @@ export const getConnectedArrowEndPoints =
         if (startElementId) {
             const startElement = elements.find(el => el.id === startElementId);
             if (startElement) {
-                const { x, y, width, height } = startElement;
-                if (arrow.startSide === 'top' || arrow.startSide === 'bottom')
-                    startPoint = { x: x + width / 2, y: y + (arrow.startSide === 'bottom' ? height : 0) };
-                else
-                    startPoint = { x: x + (arrow.startSide === 'right' ? width : 0), y: y + height / 2 };
+                startPoint = resolveAnchor(startElement, {
+                    side: arrow.startSide,
+                    toward: arrow.endPoint,
+                });
             }
         }
 
         if (endElementId) {
             const endElement = elements.find(el => el.id === endElementId);
             if (endElement) {
-                const { x, y, width, height } = endElement;
-                if (arrow.endSide === 'top' || arrow.endSide === 'bottom')
-                    endPoint = { x: x + width / 2, y: y + (arrow.endSide === 'bottom' ? height : 0) };
-                else
-                    endPoint = { x: x + (arrow.endSide === 'right' ? width : 0), y: y + height / 2 };
+                endPoint = resolveAnchor(endElement, {
+                    side: arrow.endSide,
+                    toward: arrow.startPoint,
+                });
             }
         }
 
