@@ -11,7 +11,8 @@ import {
   Type,
   Undo2,
   Redo2,
-  Wand2 
+  Wand2,
+  PanelLeft
 } from 'lucide-react';
 import { useState } from 'react';
 import AIFlowModal from './AIFlowModal';
@@ -23,6 +24,8 @@ interface ToolbarProps {
   onRedo?: () => void;
   canUndo : boolean;
   canRedo : boolean;
+  libraryOpen: boolean;
+  onToggleLibrary: () => void;
   // Optional: a callback to actually trigger AI generation on the parent
   onGenerateWithAI?: (prompt: string) => void;
 }
@@ -34,6 +37,8 @@ export default function Toolbar({
   onRedo,
   canUndo,
   canRedo,
+  libraryOpen,
+  onToggleLibrary,
 }: ToolbarProps) {
 
   const [aiOpen, setAiOpen] = useState(false);
@@ -73,6 +78,20 @@ export default function Toolbar({
   return (
     <>
       <div className="absolute top-4 left-1/2 transform -translate-x-1/2 bg-white rounded-lg shadow-md p-1 flex items-center">
+        <button
+          className={`p-2 rounded-md mx-1 transition-colors ${
+            libraryOpen ? 'bg-gray-100 text-black' : 'text-gray-600 hover:bg-gray-50'
+          }`}
+          onClick={onToggleLibrary}
+          title="Component library"
+          type="button"
+          aria-pressed={libraryOpen}
+        >
+          <PanelLeft size={20} />
+        </button>
+
+        <div className="h-6 w-px bg-gray-200 mx-2"></div>
+
         <button
           className={`p-2 rounded-md mx-1 text-gray-600 ${canUndo? "hover:bg-gray-50" : "text-gray-300"}`}
           onClick={onUndo}

@@ -18,6 +18,9 @@ import axios from "axios";
 import Loading from "./Loading";
 import { mergeElements } from "../webrtc/mergeElements";
 import { mergeConnections } from "../webrtc/mergeConnections";
+import ComponentLibrary from "../components/ComponentLibrary";
+import { TECH_ICONS } from "../icons/techIcons";
+import { preloadIcons } from "../icons/iconImageCache";
 
 // TODO:
 // 1. Add support for UML Diagrams
@@ -56,6 +59,16 @@ function DrawingApp() {
 
     const [elements, setElements] = useState<DrawElement[]>(initializeElements);
     const [connections, setConnections] = useState<Connection[]>(initializeConnections);
+    const [libraryOpen, setLibraryOpen] = useState(true);
+
+    // Warm the component-glyph cache so icons paint on first render.
+    useEffect(() => {
+        const colors = Array.from(new Set(TECH_ICONS.map((d) => d.brandColor)));
+        void preloadIcons(
+            TECH_ICONS.map((d) => d.id),
+            colors
+        );
+    }, []);
 
     const [undoStack, setUndoStack] = useState<Snapshot[]>([]);
     const [redoStack, setRedoStack] = useState<Snapshot[]>([]);
@@ -452,8 +465,11 @@ function DrawingApp() {
                 }}
             >
                 <div className="w-screen h-screen overflow-hidden bg-gray-50 relative">
-                    <div className="w-full h-full relative">
-                        <Canvas />
+                    <div className="flex w-full h-full">
+                        {libraryOpen && <ComponentLibrary />}
+                        <div className="min-w-0 flex-1 h-full relative">
+                            <Canvas />
+                        </div>
                     </div>
                     {editingText && (
                         <TextEditor
@@ -477,6 +493,8 @@ function DrawingApp() {
                         onRedo={handleRedo}
                         canUndo={undoStack.length > 0}
                         canRedo={redoStack.length > 0}
+                        libraryOpen={libraryOpen}
+                        onToggleLibrary={() => setLibraryOpen((v) => !v)}
                     />
                     <ButtonGroup diagramTitle={diagramTitle} />
                     <ZoomPanel />

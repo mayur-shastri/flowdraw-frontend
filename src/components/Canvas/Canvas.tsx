@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { ArrowElement, DrawElement, ElementType, LineElement, Point, ResizeDirection, TextElement } from '../../types';
+import { ArrowElement, DrawElement, ElementType, IconElement, LineElement, Point, ResizeDirection, TextElement } from '../../types';
 import { calculateClosestBoundaryPoint, generateId } from '../../utils/helpers';
 import { useDrawOnCanvas } from '../../hooks/useDrawOnCanvas';
 import { useCursorUtils } from '../../hooks/useCursorUtils';
@@ -14,6 +14,9 @@ import { useWebRTC } from '../../hooks/useWebRTC';
 import { renderPeerStates } from '../../hooks/useRender/renderPeerStates';
 import PeerCursor from '../DrawingApp/PeerCursor/PeerCursor';
 import { drawCurrentElement } from '../../utils/drawCurrentElement';
+import { getTechIcon } from '../../icons/techIcons';
+import { subscribeIconLoads } from '../../icons/iconImageCache';
+import { ICON_DRAG_MIME } from '../ComponentLibrary';
 import { inferSide } from '../../utils/anchors';
 import { findConnectionHandleAt, shouldCommitArrow } from '../../utils/connectionHandles';
 import {
@@ -893,6 +896,69 @@ const Canvas: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [currentElement, tool, isDrawing, endpointDrag, waypointDrag]);
 
+  // Library placement: the sidebar dispatches `flowdraw:place-icon` with an
+  // icon id and an optional world point (drop position). Click-to-place
+  // centers the component in the current viewport.
+  const placeIcon = (iconId: string, world?: Point) => {
+    const def = getTechIcon(iconId);
+    if (!def) return;
+    const canvas = canvasRef.current;
+    const W = 104;
+    const H = 124;
+    const at = world ?? (canvas
+      ? {
+        x: (canvas.width / 2 - panOffset.x) / scale,
+        y: (canvas.height / 2 - panOffset.y) / scale,
+      }
+      : { x: 0, y: 0 });
+    const id = generateId();
+    const icon: IconElement = {
+      id,
+      type: 'icon',
+      icon: iconId,
+      x: at.x - W / 2,
+      y: at.y - H / 2,
+      width: W,
+      height: H,
+      angle: 0,
+      style: { ...defaultStyle, strokeColor: def.brandColor, backgroundColor: 'transparent', fillStyle: 'solid' },
+      isSelected: true,
+      text: def.name,
+      connectionIds: [],
+      version: new Date(),
+      versionNonce: Math.random(),
+      isDeleted: false,
+    };
+    setElements(prev => [...prev, icon]);
+    setSelectedElementIds([id]);
+    setActiveTool('selection');
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLCanvasElement>) => {
+    event.preventDefault();
+    const iconId = event.dataTransfer.getData(ICON_DRAG_MIME);
+    if (!iconId) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    placeIcon(iconId, {
+      x: (event.clientX - rect.left - panOffset.x) / scale,
+      y: (event.clientY - rect.top - panOffset.y) / scale,
+    });
+  };
+
+  // Glyphs decode asynchronously; repaint as each one becomes paintable.
+  useEffect(() => subscribeIconLoads(() => redrawCanvas()), [redrawCanvas]);
+
+  useEffect(() => {
+    const onPlace = (e: Event) => {
+      const detail = (e as CustomEvent<{ iconId: string; world?: Point }>).detail;
+      if (detail?.iconId) placeIcon(detail.iconId, detail.world);
+    };
+    window.addEventListener('flowdraw:place-icon', onPlace);
+    return () => window.removeEventListener('flowdraw:place-icon', onPlace);
+  });
+
   useEffect(() => {
     const resizeCanvas = () => {
       const canvas = canvasRef.current;
@@ -904,7 +970,16 @@ const Canvas: React.FC = () => {
 
     window.addEventListener('resize', resizeCanvas);
     resizeCanvas();
-    return () => window.removeEventListener('resize', resizeCanvas);
+    // The sidebar collapses without a window resize; observe the canvas box.
+    const canvas = canvasRef.current;
+    const observer = canvas && typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(resizeCanvas)
+      : null;
+    if (canvas && observer) observer.observe(canvas);
+    return () => {
+      window.removeEventListener('resize', resizeCanvas);
+      observer?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -964,6 +1039,8 @@ const Canvas: React.FC = () => {
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
         onDoubleClick={handleDoubleClick}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={handleDrop}
       />
 
       {
