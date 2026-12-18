@@ -1,12 +1,16 @@
 import { DrawElement } from "../types";
 import { setItemLocalStorage } from "../utils/localStorage";
+import { normalizeElement } from "../utils/legacyNormalize";
 
 export const mergeElements = (prevElements : DrawElement[], currElements : DrawElement[], currentDiagramId : string | null)=>{
     if (!currentDiagramId) return prevElements;
     // merge on the basis of deleted status(true is superior), version (greater is retained), if version tie, pick the one with larger versionNonce
     const merged = new Map<string, DrawElement>();
 
-    for (const el of [...prevElements, ...currElements]) {
+    const normalized = [...prevElements, ...currElements]
+        .map(normalizeElement)
+        .filter((el): el is DrawElement => el !== null);
+    for (const el of normalized) {
         const existing = merged.get(el.id);
         if (!existing) {
             merged.set(el.id, el);
