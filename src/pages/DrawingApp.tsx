@@ -18,6 +18,10 @@ import axios from "axios";
 import Loading from "./Loading";
 import { mergeElements } from "../webrtc/mergeElements";
 import { mergeConnections } from "../webrtc/mergeConnections";
+import { alignElements, distributeElements, moveWithFrames } from "../utils/diagramOps";
+import ComponentLibrary from "../components/ComponentLibrary";
+import { TECH_ICONS } from "../icons/techIcons";
+import { preloadIcons } from "../icons/iconImageCache";
 
 // TODO:
 // 1. Add support for UML Diagrams
@@ -56,6 +60,16 @@ function DrawingApp() {
 
     const [elements, setElements] = useState<DrawElement[]>(initializeElements);
     const [connections, setConnections] = useState<Connection[]>(initializeConnections);
+    const [libraryOpen, setLibraryOpen] = useState(true);
+
+    // Warm the component-glyph cache so icons paint on first render.
+    useEffect(() => {
+        const colors = Array.from(new Set(TECH_ICONS.map((d) => d.brandColor)));
+        void preloadIcons(
+            TECH_ICONS.map((d) => d.id),
+            colors
+        );
+    }, []);
 
     const [undoStack, setUndoStack] = useState<Snapshot[]>([]);
     const [redoStack, setRedoStack] = useState<Snapshot[]>([]);
@@ -202,6 +216,7 @@ function DrawingApp() {
     const {
         selectedElements,
         deleteSelectedElements,
+        duplicateSelectedElements,
         updateStyle,
     } = useElementOperations({
         elements,
@@ -257,6 +272,52 @@ function DrawingApp() {
         setActiveTool('selection');
     }, []);
 
+    // Slice 4: routing style lives on the arrow element, so it persists,
+    // undoes, and syncs like any other element field.
+    const updateRouting = useCallback((routing: 'orthogonal' | 'straight' | 'curved') => {
+        if (selectedElementIds.length !== 1) return;
+        setElementsWithUndo(prev => prev.map(el =>
+            el.id === selectedElementIds[0] && el.type === 'arrow' && !el.isDeleted
+                ? { ...el, routing }
+                : el
+        ));
+    }, [selectedElementIds, setElementsWithUndo]);
+
+    const updateLineStyle = useCallback((lineStyle: 'solid' | 'dashed' | 'dotted') => {
+        if (selectedElementIds.length !== 1) return;
+        setElementsWithUndo(prev => prev.map(el =>
+            el.id === selectedElementIds[0] && (el.type === 'arrow' || el.type === 'line') && !el.isDeleted
+                ? { ...el, lineStyle }
+                : el
+        ));
+    }, [selectedElementIds, setElementsWithUndo]);
+
+    const updateStartArrow = useCallback((startArrow: boolean) => {
+        if (selectedElementIds.length !== 1) return;
+        setElementsWithUndo(prev => prev.map(el =>
+            el.id === selectedElementIds[0] && el.type === 'arrow' && !el.isDeleted
+                ? { ...el, startArrow }
+                : el
+        ));
+    }, [selectedElementIds, setElementsWithUndo]);
+
+    const updateText = useCallback((text: string) => {
+        if (selectedElementIds.length !== 1) return;
+        setElementsWithUndo(prev => prev.map(el =>
+            el.id === selectedElementIds[0] && !el.isDeleted
+                ? { ...el, text }
+                : el
+        ));
+    }, [selectedElementIds, setElementsWithUndo]);
+
+    const alignSelection = useCallback((mode: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom') => {
+        setElementsWithUndo(prev => alignElements(prev, selectedElementIds, mode));
+    }, [selectedElementIds, setElementsWithUndo]);
+
+    const distributeSelection = useCallback((mode: 'horizontal' | 'vertical') => {
+        setElementsWithUndo(prev => distributeElements(prev, selectedElementIds, mode));
+    }, [selectedElementIds, setElementsWithUndo]);
+
     const handleWheel = useCallback((e: WheelEvent) => {
         e.preventDefault();
         const newScale = e.deltaY < 0 ? Math.min(scale * 1.1, 5) : Math.max(scale / 1.1, 0.1);
@@ -278,13 +339,42 @@ function DrawingApp() {
                 deleteSelectedElements();
             }
         }
-        if (e.key === 'z' && (e.ctrlKey || e.metaKey)) handleUndo();
+        if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey)) {
+            if (e.shiftKey) handleRedo();
+            else handleUndo();
+        }
         if (e.key === 'y' && (e.ctrlKey || e.metaKey)) handleRedo();
+        if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            duplicateSelectedElements();
+        }
+        if ((e.key === 'a' || e.key === 'A') && (e.ctrlKey || e.metaKey)) {
+            if (document.activeElement === document.body) {
+                e.preventDefault();
+                setSelectedElementIds(elements.filter(el => !el.isDeleted).map(el => el.id));
+            }
+        }
+        // Nudge the selection; Shift = 10px steps.
+        if (e.key.startsWith('Arrow') && document.activeElement === document.body) {
+            const step = e.shiftKey ? 10 : 1;
+            const delta =
+                e.key === 'ArrowLeft' ? { x: -step, y: 0 } :
+                e.key === 'ArrowRight' ? { x: step, y: 0 } :
+                e.key === 'ArrowUp' ? { x: 0, y: -step } :
+                e.key === 'ArrowDown' ? { x: 0, y: step } : null;
+            if (delta && selectedElementIds.length > 0) {
+                e.preventDefault();
+                setElementsWithUndo(prev => moveWithFrames(
+                    prev,
+                    new Map(selectedElementIds.map(id => [id, delta]))
+                ));
+            }
+        }
         if (e.key === ' ' && !isPanning) {
             setIsPanning(true);
             document.body.style.cursor = 'grab';
         }
-    }, [deleteSelectedElements, handleUndo, handleRedo, isPanning]);
+    }, [deleteSelectedElements, duplicateSelectedElements, elements, handleUndo, handleRedo, isPanning, selectedElementIds, setElementsWithUndo]);
 
     const handleKeyUp = useCallback((e: KeyboardEvent) => {
         if (e.key === ' ') {
@@ -420,6 +510,7 @@ function DrawingApp() {
                     scale,
                     setScale,
                     panOffset,
+                    setPanOffset,
                     selectionBox,
                     setSelectionBox,
                     onElementComplete: handleElementComplete,
@@ -441,8 +532,11 @@ function DrawingApp() {
                 }}
             >
                 <div className="w-screen h-screen overflow-hidden bg-gray-50 relative">
-                    <div className="w-full h-full relative">
-                        <Canvas />
+                    <div className="flex w-full h-full">
+                        {libraryOpen && <ComponentLibrary />}
+                        <div className="min-w-0 flex-1 h-full relative">
+                            <Canvas />
+                        </div>
                     </div>
                     {editingText && (
                         <TextEditor
@@ -456,6 +550,12 @@ function DrawingApp() {
                             selectedElements={selectedElements}
                             onStyleChange={updateStyle}
                             onDelete={deleteSelectedElements}
+                            onRoutingChange={updateRouting}
+                            onLineStyleChange={updateLineStyle}
+                            onStartArrowChange={updateStartArrow}
+                            onTextChange={updateText}
+                            onAlign={alignSelection}
+                            onDistribute={distributeSelection}
                         />
                     )}
                     <Toolbar
@@ -465,6 +565,8 @@ function DrawingApp() {
                         onRedo={handleRedo}
                         canUndo={undoStack.length > 0}
                         canRedo={redoStack.length > 0}
+                        libraryOpen={libraryOpen}
+                        onToggleLibrary={() => setLibraryOpen((v) => !v)}
                     />
                     <ButtonGroup diagramTitle={diagramTitle} />
                     <ZoomPanel />

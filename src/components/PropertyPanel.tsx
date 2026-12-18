@@ -4,16 +4,31 @@ import {
   Square as SquareIcon,
 } from 'lucide-react';
 
+type AlignMode = 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom';
+type DistributeMode = 'horizontal' | 'vertical';
+
 interface PropertyPanelProps {
   selectedElements: DrawElement[];
   onStyleChange: (style: Partial<ElementStyle>) => void;
   onDelete: () => void;
+  onRoutingChange?: (routing: 'orthogonal' | 'straight' | 'curved') => void;
+  onLineStyleChange?: (lineStyle: 'solid' | 'dashed' | 'dotted') => void;
+  onStartArrowChange?: (enabled: boolean) => void;
+  onTextChange?: (text: string) => void;
+  onAlign?: (mode: AlignMode) => void;
+  onDistribute?: (mode: DistributeMode) => void;
 }
 
-const PropertyPanel: React.FC<PropertyPanelProps> = ({ 
-  selectedElements, 
+const PropertyPanel: React.FC<PropertyPanelProps> = ({
+  selectedElements,
   onStyleChange,
-  onDelete 
+  onDelete,
+  onRoutingChange,
+  onLineStyleChange,
+  onStartArrowChange,
+  onTextChange,
+  onAlign,
+  onDistribute
 }) => {
   if (selectedElements.length === 0) {
     return null;
@@ -21,6 +36,14 @@ const PropertyPanel: React.FC<PropertyPanelProps> = ({
 
   // Get style from the first selected element (for simplicity)
   const style = selectedElements[0].style;
+
+  // Context-sensitive controls: single connector / line get styling controls,
+  // multi-selection gets arrangement controls.
+  const first = selectedElements[0];
+  const singleArrow =
+    selectedElements.length === 1 && first && first.type === 'arrow' ? first : null;
+  const singleLine =
+    selectedElements.length === 1 && first && first.type === 'line' ? first : null;
   
   // Available colors
   const colors = [
@@ -124,6 +147,107 @@ const PropertyPanel: React.FC<PropertyPanelProps> = ({
           className="w-24"
         />
       </div>
+      {singleArrow && (
+        <div className="mr-4">
+          <p className="text-xs text-gray-500 mb-1">Label</p>
+          <input
+            type="text"
+            value={singleArrow.text ?? ''}
+            placeholder="Connector label"
+            onChange={(e) => onTextChange?.(e.target.value)}
+            className="h-6 w-28 rounded border border-gray-300 px-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+        </div>
+      )}
+      {singleArrow && onRoutingChange && (
+        <div className="mr-4">
+          <p className="text-xs text-gray-500 mb-1">Routing</p>
+          <div className="flex space-x-1">
+            {(['orthogonal', 'straight', 'curved'] as const).map((mode) => (
+              <button
+                key={mode}
+                className={`px-2 h-6 rounded border border-gray-300 text-xs capitalize flex items-center justify-center ${
+                  (singleArrow.routing ?? 'orthogonal') === mode
+                    ? 'bg-gray-100 ring-1 ring-blue-500'
+                    : 'bg-white'
+                }`}
+                onClick={() => onRoutingChange(mode)}
+                title={mode === 'orthogonal' ? 'Elbow routing' : mode === 'straight' ? 'Direct line' : 'Smooth curve'}
+              >
+                {mode === 'orthogonal' ? 'Elbow' : mode === 'straight' ? 'Straight' : 'Curved'}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {(singleArrow || singleLine) && onLineStyleChange && (
+        <div className="mr-4">
+          <p className="text-xs text-gray-500 mb-1">Line</p>
+          <div className="flex space-x-1">
+            {(['solid', 'dashed', 'dotted'] as const).map((mode) => (
+              <button
+                key={mode}
+                className={`px-2 h-6 rounded border border-gray-300 text-xs capitalize flex items-center justify-center ${
+                  ((singleArrow?.lineStyle ?? singleLine?.lineStyle) ?? 'solid') === mode
+                    ? 'bg-gray-100 ring-1 ring-blue-500'
+                    : 'bg-white'
+                }`}
+                onClick={() => onLineStyleChange(mode)}
+                title={`${mode} line`}
+              >
+                {mode === 'solid' ? '—' : mode === 'dashed' ? '┄' : '┈'}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {singleArrow && onStartArrowChange && (
+        <div className="mr-4">
+          <p className="text-xs text-gray-500 mb-1">Direction</p>
+          <button
+            className={`px-2 h-6 rounded border border-gray-300 text-xs flex items-center justify-center ${
+              singleArrow.startArrow ? 'bg-gray-100 ring-1 ring-blue-500' : 'bg-white'
+            }`}
+            onClick={() => onStartArrowChange(!singleArrow.startArrow)}
+            title="Toggle bidirectional arrowheads"
+          >
+            ↔ Both ends
+          </button>
+        </div>
+      )}
+      {selectedElements.length > 1 && onAlign && onDistribute && (
+        <div className="mr-4">
+          <p className="text-xs text-gray-500 mb-1">Arrange</p>
+          <div className="flex space-x-1">
+            {(['left', 'center-x', 'right', 'top', 'center-y', 'bottom'] as const).map((mode) => (
+              <button
+                key={mode}
+                className="px-1.5 h-6 rounded border border-gray-300 bg-white text-[11px] text-slate-600 hover:bg-slate-50"
+                onClick={() => onAlign(mode)}
+                title={`Align ${mode}`}
+              >
+                {mode === 'left' ? '⇤' : mode === 'right' ? '⇥' : mode === 'top' ? '⇪' : mode === 'bottom' ? '⇩' : mode === 'center-x' ? '⇋' : '⇅'}
+              </button>
+            ))}
+            <button
+              className="px-1.5 h-6 rounded border border-gray-300 bg-white text-[11px] text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+              onClick={() => onDistribute('horizontal')}
+              disabled={selectedElements.length < 3}
+              title="Distribute horizontally"
+            >
+              ⇆
+            </button>
+            <button
+              className="px-1.5 h-6 rounded border border-gray-300 bg-white text-[11px] text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+              onClick={() => onDistribute('vertical')}
+              disabled={selectedElements.length < 3}
+              title="Distribute vertically"
+            >
+              ⇅
+            </button>
+          </div>
+        </div>
+      )}
         <button
           className="p-2 rounded-md text-red-600 hover:bg-red-50 ml-1"
           onClick={onDelete}

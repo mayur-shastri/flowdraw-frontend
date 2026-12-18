@@ -4,6 +4,7 @@ import { DrawElement } from '../types';
 import { defaultStyle } from '../constants';
 import { useRender } from './useRender/useRender';
 import { getConnectionHandlePositions } from '../utils/connectionHandles';
+import { peekSnapGuides } from '../utils/diagramOps';
 
 export function useDrawOnCanvas(canvasRef: React.RefObject<HTMLCanvasElement>, isDrawing: boolean, currentElement : DrawElement | null) {
   const {
@@ -20,27 +21,43 @@ export function useDrawOnCanvas(canvasRef: React.RefObject<HTMLCanvasElement>, i
 
   const {renderElement} = useRender();
 
+  // Restrained dot grid in world space: orientation without visual noise.
   const drawGrid = (ctx: CanvasRenderingContext2D, width: number, height: number) => {
-    const gridSize = 20;
-    ctx.strokeStyle = '#f0f0f0';
-    ctx.lineWidth = 1;
+    const step = 24;
+    const startX = Math.floor(-panOffset.x / scale / step) * step;
+    const startY = Math.floor(-panOffset.y / scale / step) * step;
+    const endX = (-panOffset.x + width) / scale;
+    const endY = (-panOffset.y + height) / scale;
+    ctx.save();
+    ctx.fillStyle = '#e3e7ee';
+    for (let x = startX; x <= endX; x += step) {
+      for (let y = startY; y <= endY; y += step) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  };
 
-    const offsetX = (panOffset.x % gridSize) / scale;
-    const offsetY = (panOffset.y % gridSize) / scale;
-
-    for (let x = offsetX; x < width / scale; x += gridSize) {
+  const drawSnapGuides = (ctx: CanvasRenderingContext2D) => {
+    const guides = peekSnapGuides();
+    if (guides.length === 0) return;
+    ctx.save();
+    ctx.strokeStyle = '#f43f5e';
+    ctx.lineWidth = 1.2 / scale;
+    for (const guide of guides) {
       ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height / scale);
+      if (guide.orientation === 'v') {
+        ctx.moveTo(guide.position, guide.from);
+        ctx.lineTo(guide.position, guide.to);
+      } else {
+        ctx.moveTo(guide.from, guide.position);
+        ctx.lineTo(guide.to, guide.position);
+      }
       ctx.stroke();
     }
-
-    for (let y = offsetY; y < height / scale; y += gridSize) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width / scale, y);
-      ctx.stroke();
-    }
+    ctx.restore();
   };
 
   const drawResizeHandles = (ctx: CanvasRenderingContext2D) => {
@@ -91,7 +108,7 @@ export function useDrawOnCanvas(canvasRef: React.RefObject<HTMLCanvasElement>, i
     ctx.translate(panOffset.x, panOffset.y);
     ctx.scale(scale, scale);
 
-    // drawGrid(ctx, canvas.width, canvas.height);
+    drawGrid(ctx, canvas.width, canvas.height);
 
     elements.forEach(element => {
       if (element.isMarkedForDeletion) return;
@@ -121,6 +138,8 @@ export function useDrawOnCanvas(canvasRef: React.RefObject<HTMLCanvasElement>, i
       );
       ctx.restore();
     }
+
+    drawSnapGuides(ctx);
 
     if (selectedElementIds.length > 0 && !isDrawing) {
       drawResizeHandles(ctx);

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   routeOrthogonal,
+  routeThroughWaypoints,
   createStableRouter,
   collapseCollinear,
   segmentHitsRect,
@@ -261,5 +262,73 @@ describe("stability", () => {
       obstacles: [box(80, 30, 40, 40)],
     };
     expect(routeOrthogonal(req)).toEqual(routeOrthogonal(req));
+  });
+});
+
+describe("routeThroughWaypoints", () => {
+  const base = {
+    start: { x: 0, y: 50 },
+    end: { x: 200, y: 50 },
+    startSide: "right" as const,
+    endSide: "left" as const,
+    obstacles: [] as RouteObstacle[],
+  };
+
+  it("delegates to the base router when there are no waypoints", () => {
+    expect(routeThroughWaypoints(base)).toEqual(routeOrthogonal(base));
+  });
+
+  it("splices one user waypoint into the path in order", () => {
+    // Base route here is a straight horizontal run: start -> ... -> end.
+    const wps = routeThroughWaypoints({ ...base, waypoints: [{ x: 100, y: 90 }] });
+    const full = [base.start, ...wps, base.end];
+    expect(full).toContainEqual({ x: 100, y: 90 });
+    // Waypoint sits between start and end legs.
+    const idx = full.findIndex((p) => p.x === 100 && p.y === 90);
+    expect(idx).toBeGreaterThan(0);
+    expect(idx).toBeLessThan(full.length - 1);
+  });
+
+  it("keeps multiple waypoints in user order", () => {
+    const wps = routeThroughWaypoints({
+      ...base,
+      waypoints: [
+        { x: 60, y: 90 },
+        { x: 140, y: 10 },
+      ],
+    });
+    const full = [base.start, ...wps, base.end];
+    const i1 = full.findIndex((p) => p.x === 60 && p.y === 90);
+    const i2 = full.findIndex((p) => p.x === 140 && p.y === 10);
+    expect(i1).toBeGreaterThanOrEqual(0);
+    expect(i2).toBeGreaterThanOrEqual(0);
+    expect(i1).toBeLessThan(i2);
+  });
+
+  it("drops a waypoint that exactly duplicates a routed vertex", () => {
+    const baseWps = routeOrthogonal(base);
+    const dup = [base.start, ...baseWps, base.end][1];
+    const wps = routeThroughWaypoints({ ...base, waypoints: [{ ...dup }] });
+    const full = [base.start, ...wps, base.end];
+    expect(full.filter((p) => p.x === dup.x && p.y === dup.y)).toHaveLength(1);
+  });
+
+  it("straight mode returns the direct polyline through the waypoints", () => {
+    const wps = routeThroughWaypoints({
+      ...base,
+      straight: true,
+      waypoints: [
+        { x: 60, y: 90 },
+        { x: 140, y: 10 },
+      ],
+    });
+    expect(wps).toEqual([
+      { x: 60, y: 90 },
+      { x: 140, y: 10 },
+    ]);
+  });
+
+  it("straight mode with no waypoints returns no intermediate points", () => {
+    expect(routeThroughWaypoints({ ...base, straight: true })).toEqual([]);
   });
 });

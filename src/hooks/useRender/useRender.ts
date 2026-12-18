@@ -1,9 +1,11 @@
 import { useCanvasContext } from "../../contexts/CanvasContext/CanvasContext";
-import { ArrowElement, DrawElement, FreedrawElement, LineElement, TextElement } from "../../types";
+import { ArrowElement, DrawElement, FrameElement, FreedrawElement, IconElement, LineElement, TextElement } from "../../types";
 import { renderArrow } from "./renderArrow";
 import { renderDiamond } from "./renderDiamond";
 import { renderEllipse } from "./renderEllipse";
+import { renderFrame } from "./renderFrame";
 import { renderFreedraw } from "./renderFreeDraw";
+import { renderIcon } from "./renderIcon";
 import { renderLine } from "./renderLine";
 import { renderRectangle } from "./renderRectangle";
 import { renderRhombus } from "./renderRhombus";
@@ -64,14 +66,24 @@ export const useRender = () => {
             case 'text':
                 renderText(ctx, element as TextElement);
                 break;
+            case 'icon':
+                renderIcon(ctx, element as IconElement);
+                break;
+            case 'frame':
+                renderFrame(ctx, element as FrameElement);
+                break;
         }
 
-        // Draw centered text for all elements except freedraw and line (unless you want it for those too)
+        // Icons and frames paint their own caption/title; arrows paint their
+        // label on the routed path inside renderArrow.
         if (
             element.text &&
             element.text.trim() !== '' &&
             element.type !== 'freedraw' &&
-            element.type !== 'line'
+            element.type !== 'line' &&
+            element.type !== 'icon' &&
+            element.type !== 'frame' &&
+            element.type !== 'arrow'
         ) {
             renderCenteredText(ctx, element);
         }

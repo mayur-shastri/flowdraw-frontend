@@ -1,4 +1,6 @@
-import { ArrowElement, DrawElement, FreedrawElement, LineElement, ResizeHandle, TextElement } from "../types";
+import { ArrowElement, DrawElement, FrameElement, FreedrawElement, IconElement, LineElement, ResizeHandle, TextElement } from "../types";
+import { renderIcon } from "../hooks/useRender/renderIcon";
+import { renderFrame } from "../hooks/useRender/renderFrame";
 
 export const renderElement = (
   ctx: CanvasRenderingContext2D, 
@@ -47,14 +49,23 @@ export const renderElement = (
     case 'text':
       renderText(ctx, element as TextElement);
       break;
+    case 'icon':
+      renderIcon(ctx, element as IconElement);
+      break;
+    case 'frame':
+      renderFrame(ctx, element as FrameElement);
+      break;
   }
 
-  // Draw centered text for all elements except freedraw and line (unless you want it for those too)
+  // Icons, frames, and arrows paint their own caption/title/label.
   if (
     element.text &&
     element.text.trim() !== '' &&
     element.type !== 'freedraw' &&
-    element.type !== 'line'
+    element.type !== 'line' &&
+    element.type !== 'icon' &&
+    element.type !== 'frame' &&
+    element.type !== 'arrow'
   ) {
     renderCenteredText(ctx, element);
   }

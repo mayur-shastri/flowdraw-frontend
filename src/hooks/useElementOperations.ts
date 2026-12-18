@@ -1,5 +1,7 @@
 import { useCallback } from 'react';
 import { Connection, DrawElement, ElementStyle } from '../types';
+import { duplicateElements } from '../utils/diagramOps';
+import { generateId } from '../utils/helpers';
 
 interface ElementOperationsProps {
   elements: DrawElement[];
@@ -16,13 +18,15 @@ export const useElementOperations = ({
   setElementsWithUndo,
   selectedElementIds,
   setSelectedElementIds,
+  connections,
   setConnectionsWithUndo
 }: ElementOperationsProps) => {
 
   // Get selected elements
   const selectedElements = elements.filter(el => selectedElementIds.includes(el.id));
 
-  // Delete selected elements and their connections
+  // Delete selected elements and their connections. Frames keep their members
+  // (only the boundary is removed); surviving frames drop dangling children.
   const deleteSelectedElements = useCallback(() => {
     if (selectedElementIds.length === 0) return;
 
@@ -32,6 +36,12 @@ export const useElementOperations = ({
       prev.map(el => {
         if (selectedIdSet.has(el.id)) {
           return { ...el, isDeleted: true, isSelected : false };
+        }
+        if (el.type === 'frame') {
+          const kept = el.children.filter(child => !selectedIdSet.has(child));
+          if (kept.length !== el.children.length) {
+            return { ...el, children: kept };
+          }
         }
         return el;
       })
@@ -84,9 +94,26 @@ export const useElementOperations = ({
 
 
 
+  // Duplicate the selection: fresh ids, shared attachments preserved, new
+  // copies selected. Undoable in one step like every other commit.
+  const duplicateSelectedElements = useCallback(() => {
+    if (selectedElementIds.length === 0) return;
+    const { elements: nextElements, connections: nextConnections, newIds } = duplicateElements(
+      elements,
+      connections,
+      selectedElementIds,
+      generateId
+    );
+    if (newIds.length === 0) return;
+    setElementsWithUndo(() => nextElements);
+    setConnectionsWithUndo(() => nextConnections);
+    setSelectedElementIds(newIds);
+  }, [elements, connections, selectedElementIds, setElementsWithUndo, setConnectionsWithUndo, setSelectedElementIds]);
+
   return {
     selectedElements,
     deleteSelectedElements,
+    duplicateSelectedElements,
     updateStyle,
   };
 };

@@ -255,6 +255,22 @@ export const calculateClosestBoundaryPoint = (
 
       return closestPoint;
     }
+    case 'icon':
+    case 'frame': {
+      // Rectangular boundary: clamp the pointer inside, then push out to the
+      // nearest edge. The renderer re-snaps to the true anchor via side.
+      const px = Math.min(Math.max(point.x, x), x + width);
+      const py = Math.min(Math.max(point.y, y), y + height);
+      const dl = px - x;
+      const dr = x + width - px;
+      const dt = py - y;
+      const db = y + height - py;
+      const m = Math.min(dl, dr, dt, db);
+      if (m === dl) return { x, y: py };
+      if (m === dr) return { x: x + width, y: py };
+      if (m === dt) return { x: px, y };
+      return { x: px, y: y + height };
+    }
     default:
       return null;
   }
