@@ -26,6 +26,9 @@ interface ToolbarProps {
   canRedo : boolean;
   libraryOpen: boolean;
   onToggleLibrary: () => void;
+  /** Controlled AI modal (lets the assistant panel open it). */
+  aiOpen?: boolean;
+  onAiOpenChange?: (open: boolean) => void;
   // Optional: a callback to actually trigger AI generation on the parent
   onGenerateWithAI?: (prompt: string) => void;
 }
@@ -39,9 +42,13 @@ export default function Toolbar({
   canRedo,
   libraryOpen,
   onToggleLibrary,
+  aiOpen: controlledAiOpen,
+  onAiOpenChange,
 }: ToolbarProps) {
 
-  const [aiOpen, setAiOpen] = useState(false);
+  const [internalAiOpen, setInternalAiOpen] = useState(false);
+  const aiOpen = controlledAiOpen ?? internalAiOpen;
+  const setAiOpen = onAiOpenChange ?? setInternalAiOpen;
   
   const tools: ToolOption[] = [
     { type: 'selection', icon: 'pointer', label: 'Selection' },

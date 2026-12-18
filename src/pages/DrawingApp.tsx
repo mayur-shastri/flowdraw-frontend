@@ -12,6 +12,19 @@ import { useDiagramContext } from "../contexts/DiagramContext/DiagramContext";
 import { useNavigate } from "react-router-dom";
 import { useWebsocketSignaling } from "../hooks/useWebsocketSignaling";
 import ButtonGroup from "../components/DrawingApp/ButtonGroup/ButtonGroup";
+import { EditorHeader } from "../components/EditorShell/EditorHeader";
+import type { SaveStatus } from "../components/EditorShell/EditorHeader";
+import { ActivityBar } from "../components/EditorShell/ActivityBar";
+import { AssistantPanel } from "../components/Assistant/AssistantPanel";
+import { HistoryPanel, LayersPanel, SettingsPanel } from "../components/EditorShell/SidePanels";
+import {
+    clampAssistantWidth,
+    loadLayout,
+    resetLayout,
+    saveLayout,
+} from "../editor/layout";
+import type { SidePanelId } from "../editor/layout";
+import { useDiagramSave } from "../hooks/useDiagramSave";
 import { supabase } from "../utils/supabaseClient";
 import { toast } from "sonner";
 import axios from "axios";
@@ -61,6 +74,14 @@ function DrawingApp() {
     const [elements, setElements] = useState<DrawElement[]>(initializeElements);
     const [connections, setConnections] = useState<Connection[]>(initializeConnections);
     const [libraryOpen, setLibraryOpen] = useState(true);
+
+    // Editor shell state: panel layout persists across reloads; canvas
+    // state (zoom, pan, selection, diagram) is untouched by shell changes.
+    const [layout, setLayout] = useState(loadLayout);
+    const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+    const [aiOpen, setAiOpen] = useState(false);
+    const [inviteOpen, setInviteOpen] = useState(false);
+    const { save: saveDiagram, saving: savingDiagram } = useDiagramSave();
 
     // Warm the component-glyph cache so icons paint on first render.
     useEffect(() => {
@@ -271,6 +292,59 @@ function DrawingApp() {
     const handleElementComplete = useCallback(() => {
         setActiveTool('selection');
     }, []);
+
+    // Shell: apply theme, persist layout. Canvas state is never touched here.
+    useEffect(() => {
+        document.documentElement.classList.toggle("dark", layout.theme === "dark");
+        saveLayout(layout);
+    }, [layout]);
+
+    const handleSave = useCallback(async () => {
+        setSaveStatus("saving");
+        const ok = await saveDiagram(diagramTitle ?? "");
+        setSaveStatus(ok ? "saved" : "error");
+    }, [saveDiagram, diagramTitle]);
+
+    const handleRename = useCallback(async (title: string) => {
+        if (title.trim() === (diagramTitle ?? "")) return;
+        setSaveStatus("saving");
+        const ok = await saveDiagram(title);
+        if (ok) {
+            setDiagramTitle(title.trim());
+            setSaveStatus("saved");
+        } else {
+            setSaveStatus("error");
+        }
+    }, [saveDiagram, diagramTitle]);
+
+    const handleRailSelect = useCallback((panel: SidePanelId | null) => {
+        if (panel === "components") {
+            const next = !libraryOpen;
+            setLibraryOpen(next);
+            setLayout(prev => ({
+                ...prev,
+                activePanel: next ? "components" : (prev.activePanel === "components" ? null : prev.activePanel),
+            }));
+            return;
+        }
+        if (panel === "assistant") {
+            setLayout(prev => {
+                const open = !(prev.activePanel === "assistant" && prev.assistantOpen);
+                return { ...prev, assistantOpen: open, activePanel: open ? "assistant" : null };
+            });
+            return;
+        }
+        setLayout(prev => ({ ...prev, activePanel: panel }));
+    }, [libraryOpen]);
+
+    const handleToggleLibrary = useCallback(() => {
+        const next = !libraryOpen;
+        setLibraryOpen(next);
+        setLayout(prev => ({
+            ...prev,
+            activePanel: next ? "components" : (prev.activePanel === "components" ? null : prev.activePanel),
+        }));
+    }, [libraryOpen]);
 
     // Slice 4: routing style lives on the arrow element, so it persists,
     // undoes, and syncs like any other element field.
@@ -531,11 +605,96 @@ function DrawingApp() {
                     peerNameRef
                 }}
             >
-                <div className="w-screen h-screen overflow-hidden bg-gray-50 relative">
-                    <div className="flex w-full h-full">
+                <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-gray-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+                    <EditorHeader
+                        diagramTitle={diagramTitle}
+                        saveStatus={saveStatus}
+                        saving={savingDiagram}
+                        onSave={() => void handleSave()}
+                        onRename={(title) => void handleRename(title)}
+                        onShare={() => setInviteOpen(true)}
+                        inspectorOpen={layout.inspectorOpen}
+                        onToggleInspector={() => setLayout(prev => ({ ...prev, inspectorOpen: !prev.inspectorOpen }))}
+                        onResetLayout={() => setLayout(resetLayout())}
+                        trailing={
+                            <ButtonGroup
+                                embedded
+                                diagramTitle={diagramTitle}
+                                inviteOpen={inviteOpen}
+                                onInviteOpenChange={setInviteOpen}
+                            />
+                        }
+                    />
+                    <div className="flex min-h-0 flex-1">
+                        <ActivityBar
+                            activePanel={layout.activePanel}
+                            assistantOpen={layout.assistantOpen}
+                            onSelect={handleRailSelect}
+                        />
+                        {layout.activePanel === "assistant" && layout.assistantOpen && (
+                            <AssistantPanel
+                                width={layout.assistantWidth}
+                                onWidthChange={(w) => setLayout(prev => ({ ...prev, assistantWidth: clampAssistantWidth(w) }))}
+                                onClose={() => setLayout(prev => ({ ...prev, assistantOpen: false, activePanel: null }))}
+                                onGenerateWithAI={() => setAiOpen(true)}
+                            />
+                        )}
+                        {(layout.activePanel === "layers" || layout.activePanel === "history" || layout.activePanel === "settings") && (
+                            <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                                <div className="flex h-12 shrink-0 items-center border-b border-slate-200 px-3 dark:border-slate-800">
+                                    <span className="text-sm font-semibold capitalize text-slate-900 dark:text-slate-100">
+                                        {layout.activePanel}
+                                    </span>
+                                    <div className="flex-1" />
+                                    <button
+                                        type="button"
+                                        title="Close panel"
+                                        onClick={() => setLayout(prev => ({ ...prev, activePanel: null }))}
+                                        className="fd-focus flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    >
+                                        ×
+                                    </button>
+                                </div>
+                                {layout.activePanel === "layers" && (
+                                    <LayersPanel
+                                        elements={elements}
+                                        selectedIds={selectedElementIds}
+                                        onSelect={(id) => setSelectedElementIds([id])}
+                                    />
+                                )}
+                                {layout.activePanel === "history" && (
+                                    <HistoryPanel
+                                        undoDepth={undoStack.length}
+                                        redoDepth={redoStack.length}
+                                        onUndo={handleUndo}
+                                        onRedo={handleRedo}
+                                    />
+                                )}
+                                {layout.activePanel === "settings" && (
+                                    <SettingsPanel
+                                        theme={layout.theme}
+                                        onThemeChange={(theme) => setLayout(prev => ({ ...prev, theme }))}
+                                        onResetLayout={() => setLayout(resetLayout())}
+                                    />
+                                )}
+                            </aside>
+                        )}
                         {libraryOpen && <ComponentLibrary />}
-                        <div className="min-w-0 flex-1 h-full relative">
+                        <div className="relative min-w-0 flex-1 bg-white dark:bg-slate-950">
                             <Canvas />
+                            <Toolbar
+                                activeTool={activeTool}
+                                setActiveTool={setActiveTool}
+                                onUndo={handleUndo}
+                                onRedo={handleRedo}
+                                canUndo={undoStack.length > 0}
+                                canRedo={redoStack.length > 0}
+                                libraryOpen={libraryOpen}
+                                onToggleLibrary={handleToggleLibrary}
+                                aiOpen={aiOpen}
+                                onAiOpenChange={setAiOpen}
+                            />
+                            <ZoomPanel />
                         </div>
                     </div>
                     {editingText && (
@@ -558,18 +717,6 @@ function DrawingApp() {
                             onDistribute={distributeSelection}
                         />
                     )}
-                    <Toolbar
-                        activeTool={activeTool}
-                        setActiveTool={setActiveTool}
-                        onUndo={handleUndo}
-                        onRedo={handleRedo}
-                        canUndo={undoStack.length > 0}
-                        canRedo={redoStack.length > 0}
-                        libraryOpen={libraryOpen}
-                        onToggleLibrary={() => setLibraryOpen((v) => !v)}
-                    />
-                    <ButtonGroup diagramTitle={diagramTitle} />
-                    <ZoomPanel />
                 </div>
             </CanvasProvider>
     );
