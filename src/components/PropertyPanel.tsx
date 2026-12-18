@@ -8,12 +8,14 @@ interface PropertyPanelProps {
   selectedElements: DrawElement[];
   onStyleChange: (style: Partial<ElementStyle>) => void;
   onDelete: () => void;
+  onRoutingChange?: (routing: 'orthogonal' | 'straight') => void;
 }
 
-const PropertyPanel: React.FC<PropertyPanelProps> = ({ 
-  selectedElements, 
+const PropertyPanel: React.FC<PropertyPanelProps> = ({
+  selectedElements,
   onStyleChange,
-  onDelete 
+  onDelete,
+  onRoutingChange
 }) => {
   if (selectedElements.length === 0) {
     return null;
@@ -21,6 +23,11 @@ const PropertyPanel: React.FC<PropertyPanelProps> = ({
 
   // Get style from the first selected element (for simplicity)
   const style = selectedElements[0].style;
+
+  // Routing toggle shows only for a single selected connector.
+  const first = selectedElements[0];
+  const singleArrow =
+    selectedElements.length === 1 && first && first.type === 'arrow' ? first : null;
   
   // Available colors
   const colors = [
@@ -124,6 +131,27 @@ const PropertyPanel: React.FC<PropertyPanelProps> = ({
           className="w-24"
         />
       </div>
+      {singleArrow && onRoutingChange && (
+        <div className="mr-4">
+          <p className="text-xs text-gray-500 mb-1">Routing</p>
+          <div className="flex space-x-1">
+            {(['orthogonal', 'straight'] as const).map((mode) => (
+              <button
+                key={mode}
+                className={`px-2 h-6 rounded border border-gray-300 text-xs capitalize flex items-center justify-center ${
+                  (singleArrow.routing ?? 'orthogonal') === mode
+                    ? 'bg-gray-100 ring-1 ring-blue-500'
+                    : 'bg-white'
+                }`}
+                onClick={() => onRoutingChange(mode)}
+                title={mode === 'orthogonal' ? 'Elbow routing' : 'Direct line'}
+              >
+                {mode === 'orthogonal' ? 'Elbow' : 'Straight'}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
         <button
           className="p-2 rounded-md text-red-600 hover:bg-red-50 ml-1"
           onClick={onDelete}

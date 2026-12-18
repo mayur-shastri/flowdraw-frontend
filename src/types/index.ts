@@ -3,7 +3,7 @@ export type Point = {
   y: number;
 };
 
-export type ElementType = 'selection' | 'freedraw' | 'rectangle' | 'ellipse' | 'arrow' | 'line' | 'diamond' | 'rhombus' | 'eraser' | 'text' | 'selection-outline';
+export type ElementType = 'selection' | 'freedraw' | 'rectangle' | 'ellipse' | 'arrow' | 'line' | 'diamond' | 'rhombus' | 'eraser' | 'text' | 'selection-outline' | 'icon' | 'frame';
 
 export type ElementStyle = {
   strokeColor: string;
@@ -57,12 +57,23 @@ export type ArrowElement = ElementBase & {
   startSide: 'top' | 'bottom' | 'left' | 'right' | null;
   endSide: 'top' | 'bottom' | 'left' | 'right' | null;
   direction: 'up' | 'right' | 'down' | 'left';
+  /** Pinned intermediate routing points (absolute canvas coords). User
+   *  intent: preserved across node moves, spliced into the routed path. */
+  waypoints?: Point[];
+  /** Routing style; defaults to 'orthogonal' when absent. */
+  routing?: 'orthogonal' | 'straight' | 'curved';
+  /** Draw an arrowhead at the start too (bidirectional relationship). */
+  startArrow?: boolean;
+  /** Line pattern; defaults to 'solid' when absent. */
+  lineStyle?: 'solid' | 'dashed' | 'dotted';
 };
 
 export type LineElement = ElementBase & {
   type: 'line';
   startPoint: Point;
   endPoint: Point;
+  /** Line pattern; defaults to 'solid' when absent. */
+  lineStyle?: 'solid' | 'dashed' | 'dotted';
 };
 
 export type DiamondElement = ElementBase & {
@@ -78,6 +89,28 @@ export type TextElement = ElementBase & {
   text: string;
 };
 
+/**
+ * A technology component from the library (Phase 2). `icon` is the stable
+ * registry id (src/icons/techIcons.ts); the human-readable caption lives in
+ * `text` like every other element. Optional `meta` carries future
+ * machine-readable annotations without touching the render path.
+ */
+export type IconElement = ElementBase & {
+  type: 'icon';
+  icon: string;
+  meta?: Record<string, string | number | boolean>;
+};
+
+/**
+ * A visual boundary container (VPC, subnet, availability zone, service
+ * group...). The title lives in `text`; `children` holds member element ids.
+ * Members move with the frame; deleting a frame keeps its members.
+ */
+export type FrameElement = ElementBase & {
+  type: 'frame';
+  children: string[];
+};
+
 export type SelectionOutline = ElementBase & {
   type: 'selection-outline';
 }
@@ -91,6 +124,8 @@ export type DrawElement =
   | DiamondElement
   | RhombusElement
   | TextElement
+  | IconElement
+  | FrameElement
   | SelectionOutline;
 
 export type ToolOption = {

@@ -50,6 +50,14 @@ export const drawSelectionOutline = (
             ctx.fill();
             ctx.stroke();
         });
+        // User-pinned waypoints get smaller handles so endpoint drag targets
+        // stay visually distinct.
+        (arrow.waypoints ?? []).forEach(wp => {
+            ctx.beginPath();
+            ctx.arc(wp.x, wp.y, handleSize / 4, 0, 2 * Math.PI);
+            ctx.fill();
+            ctx.stroke();
+        });
         ctx.restore();
 
         return;

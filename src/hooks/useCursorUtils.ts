@@ -34,9 +34,10 @@ export function useCursorUtils(canvasRef: React.RefObject<HTMLCanvasElement>) {
     );
   };
 
-  const findElementAtPosition = (point: Point): DrawElement | null => {
+  const findElementAtPosition = (point: Point, excludeId?: string): DrawElement | null => {
     for (let i = elements.length - 1; i >= 0; i--) {
       const element = elements[i];
+      if (excludeId && element.id === excludeId) continue;
       if (element.type === "arrow" || element.type === "line") {
         // Use startPoint and endPoint for hit test
         const { startPoint, endPoint } = element;

@@ -1,13 +1,15 @@
 import { DrawElement, Point } from "../types";
 import { resolveAnchor, type AnchorSide } from "./anchors";
 
-export type ConnectableType = "rectangle" | "ellipse" | "diamond" | "rhombus";
+export type ConnectableType = "rectangle" | "ellipse" | "diamond" | "rhombus" | "icon" | "frame";
 
 const CONNECTABLE: ReadonlySet<DrawElement["type"]> = new Set([
   "rectangle",
   "ellipse",
   "diamond",
   "rhombus",
+  "icon",
+  "frame",
 ]);
 
 export function isConnectable(element: DrawElement): boolean {

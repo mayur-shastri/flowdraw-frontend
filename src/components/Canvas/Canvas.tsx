@@ -16,6 +16,15 @@ import PeerCursor from '../DrawingApp/PeerCursor/PeerCursor';
 import { drawCurrentElement } from '../../utils/drawCurrentElement';
 import { inferSide } from '../../utils/anchors';
 import { findConnectionHandleAt, shouldCommitArrow } from '../../utils/connectionHandles';
+import {
+  applyShapePatches,
+  findArrowEndpointHandleAt,
+  findWaypointHandleAt,
+  reassignEndpoint,
+  waypointInsertSlot,
+  type ArrowEnd,
+} from '../../utils/connectionEdit';
+import { getConnectedArrowEndPoints } from '../../utils/geometry';
 
 const Canvas: React.FC = () => {
 
@@ -51,6 +60,10 @@ const Canvas: React.FC = () => {
   const [currentElement, setCurrentElement] = useState<DrawElement | null>(null);
   const [resizeDirection, setResizeDirection] = useState<ResizeDirection>(null);
   const [isEditingArrow, setIsEditingArrow] = useState(false);
+  // Slice 4: endpoint / waypoint reassignment drags on the selected arrow.
+  const [endpointDrag, setEndpointDrag] = useState<{ arrowId: string; which: ArrowEnd } | null>(null);
+  const [waypointDrag, setWaypointDrag] = useState<{ arrowId: string; index: number } | null>(null);
+  const dragBackup = useRef<{ arrow: ArrowElement; connection: Connection } | null>(null);
 
   const { redrawCanvas } = useDrawOnCanvas(canvasRef, isDrawing, currentElement);
   const { updateCursor, checkResizeHandle, checkRotateHandle, findElementAtPosition } = useCursorUtils(canvasRef);
@@ -64,6 +77,39 @@ const Canvas: React.FC = () => {
     const clickedElement = findElementAtPosition(point);
 
     if (clickedElement && !clickedElement.isDeleted) {
+      // Arrows: double-click edits pinned waypoints (add on the path, remove
+      // on an existing waypoint) instead of opening the text editor.
+      if (clickedElement.type === 'arrow') {
+        const arrow = clickedElement as ArrowElement;
+        setSelectedElementIds([arrow.id]);
+        const radius = 10 / scale;
+        const conn = connections.find(c => c.id === arrow.connectionId);
+        const resolved = getConnectedArrowEndPoints(
+          elements, arrow, conn?.startElementId, conn?.endElementId
+        );
+        const start = resolved.startPoint ?? arrow.startPoint;
+        const end = resolved.endPoint ?? arrow.endPoint;
+        if (findArrowEndpointHandleAt(start, end, point, radius)) return;
+        const existing = findWaypointHandleAt(arrow.waypoints, point, radius);
+        if (existing >= 0) {
+          const wps = [...(arrow.waypoints ?? [])];
+          wps.splice(existing, 1);
+          setElements(prev =>
+            prev.map(el =>
+              el.id === arrow.id && el.type === 'arrow' ? { ...el, waypoints: wps } : el
+            )
+          );
+          return;
+        }
+        const wps = [...(arrow.waypoints ?? [])];
+        wps.splice(waypointInsertSlot(start, wps, end, point), 0, point);
+        setElements(prev =>
+          prev.map(el =>
+            el.id === arrow.id && el.type === 'arrow' ? { ...el, waypoints: wps } : el
+          )
+        );
+        return;
+      }
       setSelectedElementIds([clickedElement.id]);
       onTextEdit(clickedElement as TextElement);
     }
@@ -288,8 +334,60 @@ const Canvas: React.FC = () => {
       return;
     }
 
+    // Waypoint handles (small circles on the routed path) drag pinned
+    // intermediate geometry. They are not resize handles, so this runs
+    // regardless of checkResizeHandle. Endpoint handles win ties.
+    if (tool === 'selection' && selectedElementIds.length === 1) {
+      const sel = elements.find(el => el.id === selectedElementIds[0]);
+      if (sel && sel.type === 'arrow' && !sel.isDeleted) {
+        const arrow = sel as ArrowElement;
+        const conn = connections.find(c => c.id === arrow.connectionId);
+        const resolved = getConnectedArrowEndPoints(
+          elements, arrow, conn?.startElementId, conn?.endElementId
+        );
+        const start = resolved.startPoint ?? arrow.startPoint;
+        const end = resolved.endPoint ?? arrow.endPoint;
+        const wpi = findArrowEndpointHandleAt(start, end, point, 10 / scale)
+          ? -1
+          : findWaypointHandleAt(arrow.waypoints, point, 10 / scale);
+        if (wpi >= 0) {
+          const conn = connections.find(c => c.id === (sel as ArrowElement).connectionId);
+          dragBackup.current = conn
+            ? { arrow: { ...(sel as ArrowElement) }, connection: { ...conn } }
+            : null;
+          setWaypointDrag({ arrowId: sel.id, index: wpi });
+          return;
+        }
+      }
+    }
+
     const resizeDir = checkResizeHandle(point);
     if (resizeDir && selectedElementIds.length > 0) {
+      // Arrow endpoint grabs reassign the connector (detach / reattach with
+      // snap) instead of resizing stored geometry in place. One end moves;
+      // the other is never touched. The grabbed end detaches immediately so
+      // the rendered path follows the pointer mid-drag; the mouse-up commit
+      // reattaches it (or Escape restores the backup).
+      if ((resizeDir === 'start' || resizeDir === 'end') && selectedElementIds.length === 1) {
+        const sel = elements.find(el => el.id === selectedElementIds[0]);
+        if (sel && sel.type === 'arrow' && !sel.isDeleted) {
+          const arrow = sel as ArrowElement;
+          const conn = connections.find(c => c.id === arrow.connectionId);
+          if (conn) {
+            dragBackup.current = { arrow: { ...arrow }, connection: { ...conn } };
+            const detached = reassignEndpoint(arrow, conn, resizeDir, { point }, elements);
+            setElements(prev =>
+              applyShapePatches(
+                prev.map(el => (el.id === arrow.id ? detached.arrow : el)),
+                detached.shapePatches
+              )
+            );
+            setConnections(prev => prev.map(c => (c.id === detached.connection.id ? detached.connection : c)));
+            setEndpointDrag({ arrowId: arrow.id, which: resizeDir });
+            return;
+          }
+        }
+      }
       setIsResizing(true);
       setResizeDirection(resizeDir);
       setOriginalElements(elements.filter(el => selectedElementIds.includes(el.id)));
@@ -445,6 +543,39 @@ const Canvas: React.FC = () => {
       return;
     }
 
+    // Live endpoint drag: the grabbed end follows the pointer; the commit on
+    // mouse-up decides detach vs reattach. The far end is never touched.
+    if (endpointDrag) {
+      const { arrowId, which } = endpointDrag;
+      setElements(prev =>
+        prev.map(el => {
+          if (el.id !== arrowId || el.type !== 'arrow') return el;
+          return which === 'start'
+            ? { ...el, startPoint: { ...currentPoint } }
+            : { ...el, endPoint: { ...currentPoint } };
+        })
+      );
+      redrawCanvas();
+      return;
+    }
+
+    // Live waypoint drag: pinned intent follows the pointer absolutely, so it
+    // survives subsequent node moves unchanged.
+    if (waypointDrag) {
+      const { arrowId, index } = waypointDrag;
+      setElements(prev =>
+        prev.map(el => {
+          if (el.id !== arrowId || el.type !== 'arrow') return el;
+          const wps = [...(el.waypoints ?? [])];
+          if (index < 0 || index >= wps.length) return el;
+          wps[index] = { ...currentPoint };
+          return { ...el, waypoints: wps };
+        })
+      );
+      redrawCanvas();
+      return;
+    }
+
     if (isTranslating) {
       translateElements(deltaX, deltaY);
       redrawCanvas();
@@ -574,7 +705,39 @@ const Canvas: React.FC = () => {
 
   const handleMouseUp = (event: React.MouseEvent<HTMLCanvasElement>) => {
 
-    if (isDrawing && tool === 'arrow' && currentElement?.type === 'arrow') {
+    // Endpoint reassignment commit: snap the dragged end, detach from the old
+    // shape and attach to the new one (or free canvas). Single commit, so undo
+    // restores the pre-drag attachment in one step.
+    if (endpointDrag) {
+      const { arrowId, which } = endpointDrag;
+      const point = getCoordinates(event);
+      const arrow = elements.find(el => el.id === arrowId);
+      const conn = arrow && arrow.type === 'arrow'
+        ? connections.find(c => c.id === arrow.connectionId)
+        : undefined;
+      if (arrow && arrow.type === 'arrow' && conn) {
+        const under = findElementAtPosition(point, arrowId);
+        const snapTarget = under && !under.isDeleted && under.type !== 'arrow' && under.type !== 'line'
+          ? { point: calculateClosestBoundaryPoint(under, point) ?? point, elementId: under.id }
+          : { point };
+        const { arrow: nextArrow, connection: nextConn, shapePatches } = reassignEndpoint(
+          arrow, conn, which, snapTarget, elements
+        );
+        setElements(prev =>
+          applyShapePatches(
+            prev.map(el => (el.id === arrowId ? nextArrow : el)),
+            shapePatches
+          )
+        );
+        setConnections(prev => prev.map(c => (c.id === nextConn.id ? nextConn : c)));
+      }
+      setEndpointDrag(null);
+      dragBackup.current = null;
+    } else if (waypointDrag) {
+      // Waypoint positions already tracked the pointer; nothing to snap.
+      setWaypointDrag(null);
+      dragBackup.current = null;
+    } else if (isDrawing && tool === 'arrow' && currentElement?.type === 'arrow') {
       // Commit release-exact geometry: the pointer may have moved since the
       // last mousemove render.
       const newArrow = updateElement({ ...currentElement }, getCoordinates(event), startPoint) as ArrowElement;
@@ -701,12 +864,24 @@ const Canvas: React.FC = () => {
     }
   };
 
-  // Escape cancels an in-progress creation without leaving entities behind.
+  // Escape cancels an in-progress creation without leaving entities behind,
+  // or aborts an endpoint / waypoint drag, restoring the pre-drag attachment.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       const tag = (document.activeElement?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea') return;
+      if (endpointDrag || waypointDrag) {
+        const backup = dragBackup.current;
+        if (backup) {
+          setElements(prev => prev.map(el => (el.id === backup.arrow.id ? backup.arrow : el)));
+          setConnections(prev => prev.map(c => (c.id === backup.connection.id ? backup.connection : c)));
+        }
+        setEndpointDrag(null);
+        setWaypointDrag(null);
+        dragBackup.current = null;
+        return;
+      }
       if (currentElement && (tool === 'arrow' || isDrawing)) {
         setCurrentElement(null);
         setIsDrawing(false);
@@ -716,7 +891,7 @@ const Canvas: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentElement, tool, isDrawing]);
+  }, [currentElement, tool, isDrawing, endpointDrag, waypointDrag]);
 
   useEffect(() => {
     const resizeCanvas = () => {

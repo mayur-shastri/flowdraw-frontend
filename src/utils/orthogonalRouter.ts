@@ -1,5 +1,6 @@
 import { Point } from "../types";
 import type { AnchorSide } from "./anchors";
+import { spliceWaypoint } from "./connectionEdit";
 
 export interface RouteObstacle {
   x: number;
@@ -371,4 +372,33 @@ export function createStableRouter(maxEntries = 1000) {
     if (memory.size > maxEntries) memory.clear();
     return fresh;
   };
+}
+
+export interface WaypointRouteRequest extends RouteRequest {
+  /** Pinned user waypoints, in path order. Spliced into the routed path. */
+  waypoints?: Point[];
+  /** Straight routing: direct polyline through the waypoints. */
+  straight?: boolean;
+}
+
+/** Route with pinned user waypoints: compute the base route, then splice each
+ *  waypoint into its nearest segment, preserving user order. Waypoints survive
+ *  node moves unchanged (they are absolute); the legs around them re-route. */
+export function routeThroughWaypoints(
+  req: WaypointRouteRequest,
+  routeBase: (r: RouteRequest) => Point[] = routeOrthogonal
+): Point[] {
+  const { start, end, waypoints = [] } = req;
+  if (waypoints.length === 0) {
+    if (req.straight) return [];
+    return routeBase(req);
+  }
+  if (req.straight) {
+    return fullPath(start, [...waypoints], end).slice(1, -1);
+  }
+  let path = fullPath(start, routeBase(req), end);
+  for (const w of waypoints) {
+    path = spliceWaypoint(path, w).path;
+  }
+  return collapseCollinear(path).slice(1, -1);
 }

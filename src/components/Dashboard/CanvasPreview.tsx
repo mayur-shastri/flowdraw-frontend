@@ -4,7 +4,9 @@ import {
   CanvasPreviewProps, // If this type forces scale/panOffset required, you can adjust below or create a local props type.
   Connection,
   DrawElement,
+  FrameElement,
   FreedrawElement,
+  IconElement,
   LineElement,
   TextElement,
 } from '../../types';
@@ -12,6 +14,8 @@ import { renderFreedraw } from '../../hooks/useRender/renderFreeDraw';
 import { renderRectangle } from '../../hooks/useRender/renderRectangle';
 import { renderEllipse } from '../../hooks/useRender/renderEllipse';
 import { renderArrow } from '../../hooks/useRender/renderArrow';
+import { renderFrame } from '../../hooks/useRender/renderFrame';
+import { renderIcon } from '../../hooks/useRender/renderIcon';
 import { renderLine } from '../../hooks/useRender/renderLine';
 import { renderDiamond } from '../../hooks/useRender/renderDiamond';
 import { renderRhombus } from '../../hooks/useRender/renderRhombus';
@@ -86,14 +90,23 @@ const CanvasPreview: React.FC<CardsPreviewProps> = ({
       case 'text':
         renderText(ctx, element as TextElement);
         break;
+      case 'icon':
+        renderIcon(ctx, element as IconElement);
+        break;
+      case 'frame':
+        renderFrame(ctx, element as FrameElement);
+        break;
     }
 
-    // Draw centered text for all elements except freedraw and line
+    // Icons, frames, and arrows paint their own caption/title/label.
     if (
       element.text &&
       element.text.trim() !== '' &&
       element.type !== 'freedraw' &&
-      element.type !== 'line'
+      element.type !== 'line' &&
+      element.type !== 'icon' &&
+      element.type !== 'frame' &&
+      element.type !== 'arrow'
     ) {
       renderCenteredText(ctx, element);
     }

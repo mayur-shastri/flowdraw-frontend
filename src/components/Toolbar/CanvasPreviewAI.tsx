@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowElement, DrawElement, FreedrawElement, LineElement, TextElement, Connection } from '../../types'; // Assuming types are in this path
+import { ArrowElement, DrawElement, FrameElement, FreedrawElement, IconElement, LineElement, TextElement, Connection } from '../../types'; // Assuming types are in this path
 import { renderFreedraw } from '../../hooks/useRender/renderFreeDraw';
 import { renderRectangle } from '../../hooks/useRender/renderRectangle';
 import { renderEllipse } from '../../hooks/useRender/renderEllipse';
 import { renderArrow } from '../../hooks/useRender/renderArrow';
+import { renderFrame } from '../../hooks/useRender/renderFrame';
+import { renderIcon } from '../../hooks/useRender/renderIcon';
 import { renderLine } from '../../hooks/useRender/renderLine';
 import { renderDiamond } from '../../hooks/useRender/renderDiamond';
 import { renderRhombus } from '../../hooks/useRender/renderRhombus';
@@ -69,13 +71,22 @@ const CanvasPreviewAI: React.FC<AutoFitCanvasPreviewProps> = ({
       case 'text':
         renderText(ctx, element as TextElement);
         break;
+      case 'icon':
+        renderIcon(ctx, element as IconElement);
+        break;
+      case 'frame':
+        renderFrame(ctx, element as FrameElement);
+        break;
     }
 
     if (
       element.text &&
       element.text.trim() !== '' &&
       element.type !== 'freedraw' &&
-      element.type !== 'line'
+      element.type !== 'line' &&
+      element.type !== 'icon' &&
+      element.type !== 'frame' &&
+      element.type !== 'arrow'
     ) {
       renderCenteredText(ctx, element);
     }

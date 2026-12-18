@@ -1,4 +1,6 @@
-import { ArrowElement, DrawElement, FreedrawElement, LineElement, ResizeHandle, TextElement } from "../types";
+import { ArrowElement, DrawElement, FrameElement, FreedrawElement, IconElement, LineElement, ResizeHandle, TextElement } from "../types";
+import { renderIcon } from "../hooks/useRender/renderIcon";
+import { renderFrame } from "../hooks/useRender/renderFrame";
 
 export const renderElement = (
   ctx: CanvasRenderingContext2D, 
@@ -47,14 +49,23 @@ export const renderElement = (
     case 'text':
       renderText(ctx, element as TextElement);
       break;
+    case 'icon':
+      renderIcon(ctx, element as IconElement);
+      break;
+    case 'frame':
+      renderFrame(ctx, element as FrameElement);
+      break;
   }
 
-  // Draw centered text for all elements except freedraw and line (unless you want it for those too)
+  // Icons, frames, and arrows paint their own caption/title/label.
   if (
     element.text &&
     element.text.trim() !== '' &&
     element.type !== 'freedraw' &&
-    element.type !== 'line'
+    element.type !== 'line' &&
+    element.type !== 'icon' &&
+    element.type !== 'frame' &&
+    element.type !== 'arrow'
   ) {
     renderCenteredText(ctx, element);
   }
@@ -64,31 +75,6 @@ export const renderElement = (
   }
 
   ctx.restore();
-};
-
-const renderText = (ctx: CanvasRenderingContext2D, element: TextElement) => {
-  // For text elements, center the text in the bounding box
-  renderCenteredText(ctx, element);
-};
-
-const renderFreedraw = (ctx: CanvasRenderingContext2D, element: FreedrawElement) => {
-  const { points } = element;
-
-  if (points.length < 2) return;
-
-  ctx.beginPath();
-  ctx.moveTo(points[0].x, points[0].y);
-
-  for (let i = 1; i < points.length; i++) {
-    ctx.lineTo(points[i].x, points[i].y);
-  }
-
-  ctx.stroke();
-};
-const getProportionalRadius = (width: number, height: number, base: number = 12) => {
-  // Use the smaller dimension to scale the radius, clamp to avoid too large radius
-  const minDim = Math.min(width, height);
-  return Math.max(2, Math.min(base, minDim / 4));
 };
 
 const renderRectangle = (ctx: CanvasRenderingContext2D, element: DrawElement) => {

@@ -257,6 +257,17 @@ function DrawingApp() {
         setActiveTool('selection');
     }, []);
 
+    // Slice 4: routing style lives on the arrow element, so it persists,
+    // undoes, and syncs like any other element field.
+    const updateRouting = useCallback((routing: 'orthogonal' | 'straight') => {
+        if (selectedElementIds.length !== 1) return;
+        setElementsWithUndo(prev => prev.map(el =>
+            el.id === selectedElementIds[0] && el.type === 'arrow' && !el.isDeleted
+                ? { ...el, routing }
+                : el
+        ));
+    }, [selectedElementIds, setElementsWithUndo]);
+
     const handleWheel = useCallback((e: WheelEvent) => {
         e.preventDefault();
         const newScale = e.deltaY < 0 ? Math.min(scale * 1.1, 5) : Math.max(scale / 1.1, 0.1);
@@ -456,6 +467,7 @@ function DrawingApp() {
                             selectedElements={selectedElements}
                             onStyleChange={updateStyle}
                             onDelete={deleteSelectedElements}
+                            onRoutingChange={updateRouting}
                         />
                     )}
                     <Toolbar
