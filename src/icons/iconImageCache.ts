@@ -8,7 +8,7 @@ import { getTechIcon, tintedSvg } from "./techIcons";
  */
 
 const cache = new Map<string, HTMLImageElement>();
-const pending = new Map<string, Promise<HTMLImageElement>>();
+const pending = new Map<string, Promise<unknown>>();
 const listeners = new Set<() => void>();
 
 export function iconCacheKey(svg: string, color: string): string {

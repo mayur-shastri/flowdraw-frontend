@@ -1,3 +1,4 @@
+import { Maximize } from "lucide-react";
 import { useCanvasContext } from "../contexts/CanvasContext/CanvasContext";
 
 const ZoomPanel: React.FC = () => {
@@ -39,6 +40,12 @@ const ZoomPanel: React.FC = () => {
                 }}
                 className="py-2 px-4 mx-1 font-bold rounded-md text-gray-600 hover:bg-gray-100">
                 +
+            </button>
+            <button
+                onClick={() => window.dispatchEvent(new Event('flowdraw:fit'))}
+                className="py-2 px-3 mx-1 rounded-md text-gray-600 hover:bg-gray-100"
+                title="Fit to content">
+                <Maximize size={14} />
             </button>
         </div>
     );

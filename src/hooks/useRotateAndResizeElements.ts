@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useCanvasContext } from "../contexts/CanvasContext/CanvasContext";
 import { ArrowElement, Connection, DrawElement, LineElement, Point, ResizeDirection } from "../types";
 import { getRotatedCorners } from "../utils/geometry";
+import { resizeWithAspect } from "../utils/diagramOps";
 
 const ROTATION_THRESHOLD = 0.01;
 
@@ -151,6 +152,21 @@ export function useRotateAndResizeElements() {
                         }
                     }
 
+                }
+                // Icons keep their aspect ratio: uniform scale anchored at the
+                // opposite corner/edge, so glyphs never distort.
+                if (element.type === 'icon' && direction !== 'start' && direction !== 'end') {
+                    const resized = resizeWithAspect(
+                        { x: origX, y: origY, width: origW, height: origH },
+                        direction,
+                        deltaX,
+                        deltaY
+                    );
+                    newElement.x = resized.x;
+                    newElement.y = resized.y;
+                    newElement.width = resized.width;
+                    newElement.height = resized.height;
+                    return newElement;
                 }
                 // Default shape resize
                 switch (direction) {

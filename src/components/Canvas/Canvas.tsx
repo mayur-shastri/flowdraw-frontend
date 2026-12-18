@@ -28,6 +28,18 @@ import {
   type ArrowEnd,
 } from '../../utils/connectionEdit';
 import { getConnectedArrowEndPoints } from '../../utils/geometry';
+import { computeArrowPath } from '../../hooks/useRender/renderArrow';
+import { nearestPathSegment } from '../../utils/connectionEdit';
+import {
+  alignElements,
+  bringForward,
+  clearSnapGuides,
+  distributeElements,
+  duplicateElements,
+  sendBackward,
+  wrapInFrame,
+} from '../../utils/diagramOps';
+import ContextMenu, { MENU_DIVIDER, type ContextMenuItem } from '../ContextMenu';
 
 const Canvas: React.FC = () => {
 
@@ -65,7 +77,13 @@ const Canvas: React.FC = () => {
   const [isEditingArrow, setIsEditingArrow] = useState(false);
   // Slice 4: endpoint / waypoint reassignment drags on the selected arrow.
   const [endpointDrag, setEndpointDrag] = useState<{ arrowId: string; which: ArrowEnd } | null>(null);
-  const [waypointDrag, setWaypointDrag] = useState<{ arrowId: string; index: number } | null>(null);
+  const [waypointDrag, setWaypointDrag] = useState<{
+    arrowId: string;
+    index: number;
+    /** Elbow-preserving segment drag: project onto the segment normal. */
+    pin?: { anchor: Point; nx: number; ny: number };
+  } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
   const dragBackup = useRef<{ arrow: ArrowElement; connection: Connection } | null>(null);
 
   const { redrawCanvas } = useDrawOnCanvas(canvasRef, isDrawing, currentElement);
@@ -74,6 +92,123 @@ const Canvas: React.FC = () => {
   const { translateElements, setTranslationStartPositions } = useTranslateElements();
 
   const { peerStates, setMyState, peerIdRef } = useWebRTC({ currentElement, isDrawing });
+
+  const handleContextMenu = (event: React.MouseEvent<HTMLCanvasElement>) => {
+    event.preventDefault();
+    const point = getCoordinates(event);
+    const clicked = findElementAtPosition(point);
+    let ids = selectedElementIds;
+    if (clicked && !clicked.isDeleted && !selectedElementIds.includes(clicked.id)) {
+      ids = [clicked.id];
+      setSelectedElementIds(ids);
+    }
+    const live = elements.filter(el => ids.includes(el.id) && !el.isDeleted);
+    const single = live.length === 1 ? live[0] : null;
+    const items: ContextMenuItem[] = [];
+
+    if (single && single.type === 'arrow') {
+      const arrow = single as ArrowElement;
+      const setArrow = (patch: Partial<ArrowElement>) =>
+        setElements(prev => prev.map(el =>
+          el.id === arrow.id && el.type === 'arrow' ? { ...el, ...patch } : el
+        ));
+      const routing = arrow.routing ?? 'orthogonal';
+      items.push(
+        { label: `Routing: Elbow${routing === 'orthogonal' ? ' ✓' : ''}`, action: () => setArrow({ routing: 'orthogonal' }) },
+        { label: `Routing: Straight${routing === 'straight' ? ' ✓' : ''}`, action: () => setArrow({ routing: 'straight' }) },
+        { label: `Routing: Curved${routing === 'curved' ? ' ✓' : ''}`, action: () => setArrow({ routing: 'curved' }) },
+        MENU_DIVIDER,
+      );
+      const lineStyle = arrow.lineStyle ?? 'solid';
+      items.push(
+        { label: `Line: Solid${lineStyle === 'solid' ? ' ✓' : ''}`, action: () => setArrow({ lineStyle: 'solid' }) },
+        { label: `Line: Dashed${lineStyle === 'dashed' ? ' ✓' : ''}`, action: () => setArrow({ lineStyle: 'dashed' }) },
+        { label: `Line: Dotted${lineStyle === 'dotted' ? ' ✓' : ''}`, action: () => setArrow({ lineStyle: 'dotted' }) },
+        {
+          label: `${arrow.startArrow ? 'Remove' : 'Add'} start arrowhead`,
+          action: () => setArrow({ startArrow: !arrow.startArrow }),
+        },
+        MENU_DIVIDER,
+      );
+    }
+
+    if (live.length >= 2) {
+      (['left', 'center-x', 'right', 'top', 'center-y', 'bottom'] as const).forEach(mode => {
+        items.push({
+          label: `Align ${mode}`,
+          action: () => setElements(prev => alignElements(prev, ids, mode)),
+        });
+      });
+      items.push({
+        label: 'Distribute horizontally',
+        disabled: live.length < 3,
+        action: () => setElements(prev => distributeElements(prev, ids, 'horizontal')),
+      });
+      items.push({
+        label: 'Distribute vertically',
+        disabled: live.length < 3,
+        action: () => setElements(prev => distributeElements(prev, ids, 'vertical')),
+      });
+      items.push({
+        label: 'Wrap in container…',
+        action: () => {
+          const { elements: next, frameId } = wrapInFrame(elements, ids, 'Container', generateId);
+          setElements(() => next);
+          if (frameId) setSelectedElementIds([frameId]);
+        },
+      });
+      items.push(MENU_DIVIDER);
+    }
+
+    items.push({
+      label: 'Bring forward',
+      action: () => setElements(prev => bringForward(prev, ids)),
+    });
+    items.push({
+      label: 'Send backward',
+      action: () => setElements(prev => sendBackward(prev, ids)),
+    });
+    items.push({
+      label: 'Duplicate',
+      hint: 'Ctrl+D',
+      action: () => {
+        const { elements: next, connections: nextConns, newIds } = duplicateElements(
+          elements, connections, ids, generateId
+        );
+        if (newIds.length === 0) return;
+        setElements(() => next);
+        setConnections(() => nextConns);
+        setSelectedElementIds(newIds);
+      },
+    });
+    items.push({
+      label: 'Delete',
+      hint: 'Del',
+      danger: true,
+      action: () => {
+        setElements(prev => prev.map(el => {
+          if (ids.includes(el.id)) return { ...el, isDeleted: true, isSelected: false };
+          if (el.type === 'frame') {
+            const kept = el.children.filter(child => !ids.includes(child));
+            if (kept.length !== el.children.length) return { ...el, children: kept };
+          }
+          return el;
+        }));
+        setConnections(prev => prev.map(c => {
+          const startGone = c.startElementId ? ids.includes(c.startElementId) : false;
+          const endGone = c.endElementId ? ids.includes(c.endElementId) : false;
+          if (startGone && endGone) return { ...c, isDeleted: true };
+          const next = { ...c };
+          if (startGone) { next.startElementId = undefined; next.startAngle = undefined; }
+          if (endGone) { next.endElementId = undefined; next.endAngle = undefined; }
+          return next;
+        }));
+        setSelectedElementIds([]);
+      },
+    });
+
+    setMenu({ x: event.clientX, y: event.clientY, items });
+  };
 
   const handleDoubleClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
     const point = getCoordinates(event);
@@ -364,6 +499,46 @@ const Canvas: React.FC = () => {
       }
     }
 
+    // Alt+drag on a connector segment: insert a waypoint at the grab point and
+    // drag it along the segment normal, so orthogonal segments stay
+    // orthogonal. Waypoint/handle grabs above take precedence.
+    if (tool === 'selection' && event.altKey && selectedElementIds.length === 1) {
+      const sel = elements.find(el => el.id === selectedElementIds[0]);
+      if (sel && sel.type === 'arrow' && !sel.isDeleted) {
+        const arrow = sel as ArrowElement;
+        const conn = connections.find(c => c.id === arrow.connectionId);
+        const path = computeArrowPath(arrow, connections, elements);
+        const seg = nearestPathSegment(path, point, 10 / scale);
+        if (seg >= 0) {
+          const resolved = getConnectedArrowEndPoints(
+            elements, arrow, conn?.startElementId, conn?.endElementId
+          );
+          const start = resolved.startPoint ?? arrow.startPoint;
+          const end = resolved.endPoint ?? arrow.endPoint;
+          const wps = [...(arrow.waypoints ?? [])];
+          const slot = waypointInsertSlot(start, wps, end, point);
+          wps.splice(slot, 0, point);
+          const a = path[seg];
+          const b = path[seg + 1];
+          const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+          dragBackup.current = conn
+            ? { arrow: { ...(sel as ArrowElement) }, connection: { ...conn } }
+            : null;
+          setElements(prev =>
+            prev.map(el =>
+              el.id === arrow.id && el.type === 'arrow' ? { ...el, waypoints: wps } : el
+            )
+          );
+          setWaypointDrag({
+            arrowId: arrow.id,
+            index: slot,
+            pin: { anchor: point, nx: -(b.y - a.y) / len, ny: (b.x - a.x) / len },
+          });
+          return;
+        }
+      }
+    }
+
     const resizeDir = checkResizeHandle(point);
     if (resizeDir && selectedElementIds.length > 0) {
       // Arrow endpoint grabs reassign the connector (detach / reattach with
@@ -563,15 +738,22 @@ const Canvas: React.FC = () => {
     }
 
     // Live waypoint drag: pinned intent follows the pointer absolutely, so it
-    // survives subsequent node moves unchanged.
+    // survives subsequent node moves unchanged. Segment drags (pin) project
+    // onto the segment normal, preserving elbows.
     if (waypointDrag) {
-      const { arrowId, index } = waypointDrag;
+      const { arrowId, index, pin } = waypointDrag;
+      let next = { ...currentPoint };
+      if (pin) {
+        const t = (currentPoint.x - pin.anchor.x) * pin.nx + (currentPoint.y - pin.anchor.y) * pin.ny;
+        next = { x: pin.anchor.x + pin.nx * t, y: pin.anchor.y + pin.ny * t };
+      }
+      const target = next;
       setElements(prev =>
         prev.map(el => {
           if (el.id !== arrowId || el.type !== 'arrow') return el;
           const wps = [...(el.waypoints ?? [])];
           if (index < 0 || index >= wps.length) return el;
-          wps[index] = { ...currentPoint };
+          wps[index] = { ...target };
           return { ...el, waypoints: wps };
         })
       );
@@ -736,10 +918,12 @@ const Canvas: React.FC = () => {
       }
       setEndpointDrag(null);
       dragBackup.current = null;
+      clearSnapGuides();
     } else if (waypointDrag) {
       // Waypoint positions already tracked the pointer; nothing to snap.
       setWaypointDrag(null);
       dragBackup.current = null;
+      clearSnapGuides();
     } else if (isDrawing && tool === 'arrow' && currentElement?.type === 'arrow') {
       // Commit release-exact geometry: the pointer may have moved since the
       // last mousemove render.
@@ -852,6 +1036,7 @@ const Canvas: React.FC = () => {
     } else if (isTranslating) {
       setIsTranslating(false);
       setTranslationStartPositions({});
+      clearSnapGuides();
     } else if (isDrawing) {
       if (tool === 'selection' && selectionBox?.isActive) {
         const selectedElements = findElementsInSelectionBox();
@@ -1039,9 +1224,19 @@ const Canvas: React.FC = () => {
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
         onDoubleClick={handleDoubleClick}
+        onContextMenu={handleContextMenu}
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
       />
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menu.items}
+          onClose={() => setMenu(null)}
+        />
+      )}
 
       {
         peerStates.map((peer) => {

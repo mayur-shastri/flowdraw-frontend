@@ -77,6 +77,31 @@ export const renderElement = (
   ctx.restore();
 };
 
+const renderText = (ctx: CanvasRenderingContext2D, element: TextElement) => {
+  // For text elements, center the text in the bounding box
+  renderCenteredText(ctx, element);
+};
+
+const renderFreedraw = (ctx: CanvasRenderingContext2D, element: FreedrawElement) => {
+  const { points } = element;
+
+  if (points.length < 2) return;
+
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+
+  for (let i = 1; i < points.length; i++) {
+    ctx.lineTo(points[i].x, points[i].y);
+  }
+
+  ctx.stroke();
+};
+const getProportionalRadius = (width: number, height: number, base: number = 12) => {
+  // Use the smaller dimension to scale the radius, clamp to avoid too large radius
+  const minDim = Math.min(width, height);
+  return Math.max(2, Math.min(base, minDim / 4));
+};
+
 const renderRectangle = (ctx: CanvasRenderingContext2D, element: DrawElement) => {
   const { x, y, width, height, style } = element;
   const radius = getProportionalRadius(width, height, style.cornerRadius ?? 12);

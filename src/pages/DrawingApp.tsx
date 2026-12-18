@@ -18,6 +18,7 @@ import axios from "axios";
 import Loading from "./Loading";
 import { mergeElements } from "../webrtc/mergeElements";
 import { mergeConnections } from "../webrtc/mergeConnections";
+import { alignElements, distributeElements, moveWithFrames } from "../utils/diagramOps";
 import ComponentLibrary from "../components/ComponentLibrary";
 import { TECH_ICONS } from "../icons/techIcons";
 import { preloadIcons } from "../icons/iconImageCache";
@@ -215,6 +216,7 @@ function DrawingApp() {
     const {
         selectedElements,
         deleteSelectedElements,
+        duplicateSelectedElements,
         updateStyle,
     } = useElementOperations({
         elements,
@@ -272,13 +274,48 @@ function DrawingApp() {
 
     // Slice 4: routing style lives on the arrow element, so it persists,
     // undoes, and syncs like any other element field.
-    const updateRouting = useCallback((routing: 'orthogonal' | 'straight') => {
+    const updateRouting = useCallback((routing: 'orthogonal' | 'straight' | 'curved') => {
         if (selectedElementIds.length !== 1) return;
         setElementsWithUndo(prev => prev.map(el =>
             el.id === selectedElementIds[0] && el.type === 'arrow' && !el.isDeleted
                 ? { ...el, routing }
                 : el
         ));
+    }, [selectedElementIds, setElementsWithUndo]);
+
+    const updateLineStyle = useCallback((lineStyle: 'solid' | 'dashed' | 'dotted') => {
+        if (selectedElementIds.length !== 1) return;
+        setElementsWithUndo(prev => prev.map(el =>
+            el.id === selectedElementIds[0] && (el.type === 'arrow' || el.type === 'line') && !el.isDeleted
+                ? { ...el, lineStyle }
+                : el
+        ));
+    }, [selectedElementIds, setElementsWithUndo]);
+
+    const updateStartArrow = useCallback((startArrow: boolean) => {
+        if (selectedElementIds.length !== 1) return;
+        setElementsWithUndo(prev => prev.map(el =>
+            el.id === selectedElementIds[0] && el.type === 'arrow' && !el.isDeleted
+                ? { ...el, startArrow }
+                : el
+        ));
+    }, [selectedElementIds, setElementsWithUndo]);
+
+    const updateText = useCallback((text: string) => {
+        if (selectedElementIds.length !== 1) return;
+        setElementsWithUndo(prev => prev.map(el =>
+            el.id === selectedElementIds[0] && !el.isDeleted
+                ? { ...el, text }
+                : el
+        ));
+    }, [selectedElementIds, setElementsWithUndo]);
+
+    const alignSelection = useCallback((mode: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom') => {
+        setElementsWithUndo(prev => alignElements(prev, selectedElementIds, mode));
+    }, [selectedElementIds, setElementsWithUndo]);
+
+    const distributeSelection = useCallback((mode: 'horizontal' | 'vertical') => {
+        setElementsWithUndo(prev => distributeElements(prev, selectedElementIds, mode));
     }, [selectedElementIds, setElementsWithUndo]);
 
     const handleWheel = useCallback((e: WheelEvent) => {
@@ -302,13 +339,42 @@ function DrawingApp() {
                 deleteSelectedElements();
             }
         }
-        if (e.key === 'z' && (e.ctrlKey || e.metaKey)) handleUndo();
+        if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey)) {
+            if (e.shiftKey) handleRedo();
+            else handleUndo();
+        }
         if (e.key === 'y' && (e.ctrlKey || e.metaKey)) handleRedo();
+        if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            duplicateSelectedElements();
+        }
+        if ((e.key === 'a' || e.key === 'A') && (e.ctrlKey || e.metaKey)) {
+            if (document.activeElement === document.body) {
+                e.preventDefault();
+                setSelectedElementIds(elements.filter(el => !el.isDeleted).map(el => el.id));
+            }
+        }
+        // Nudge the selection; Shift = 10px steps.
+        if (e.key.startsWith('Arrow') && document.activeElement === document.body) {
+            const step = e.shiftKey ? 10 : 1;
+            const delta =
+                e.key === 'ArrowLeft' ? { x: -step, y: 0 } :
+                e.key === 'ArrowRight' ? { x: step, y: 0 } :
+                e.key === 'ArrowUp' ? { x: 0, y: -step } :
+                e.key === 'ArrowDown' ? { x: 0, y: step } : null;
+            if (delta && selectedElementIds.length > 0) {
+                e.preventDefault();
+                setElementsWithUndo(prev => moveWithFrames(
+                    prev,
+                    new Map(selectedElementIds.map(id => [id, delta]))
+                ));
+            }
+        }
         if (e.key === ' ' && !isPanning) {
             setIsPanning(true);
             document.body.style.cursor = 'grab';
         }
-    }, [deleteSelectedElements, handleUndo, handleRedo, isPanning]);
+    }, [deleteSelectedElements, duplicateSelectedElements, elements, handleUndo, handleRedo, isPanning, selectedElementIds, setElementsWithUndo]);
 
     const handleKeyUp = useCallback((e: KeyboardEvent) => {
         if (e.key === ' ') {
@@ -484,6 +550,11 @@ function DrawingApp() {
                             onStyleChange={updateStyle}
                             onDelete={deleteSelectedElements}
                             onRoutingChange={updateRouting}
+                            onLineStyleChange={updateLineStyle}
+                            onStartArrowChange={updateStartArrow}
+                            onTextChange={updateText}
+                            onAlign={alignSelection}
+                            onDistribute={distributeSelection}
                         />
                     )}
                     <Toolbar
