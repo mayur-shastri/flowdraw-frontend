@@ -1,12 +1,16 @@
 import { Connection } from "../types";
 import { setItemLocalStorage } from "../utils/localStorage";
+import { normalizeConnection } from "../utils/legacyNormalize";
 
 export const mergeConnections = (prevConnections: Connection[], currConnections: Connection[], currentDiagramId: string | null) => {
     if (!currentDiagramId) return prevConnections;
     // merge on the basis of deleted status(true is superior), version (greater is retained), if version tie, pick the one with larger versionNonce
     const merged = new Map<string, Connection>();
 
-    for (const conn of [...prevConnections, ...currConnections]) {
+    const normalized = [...prevConnections, ...currConnections]
+        .map(normalizeConnection)
+        .filter((conn): conn is Connection => conn !== null);
+    for (const conn of normalized) {
         const existing = merged.get(conn.id);
         if (!existing) {
             merged.set(conn.id, conn);

@@ -572,17 +572,26 @@ function DrawingApp() {
                 axios.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
                 const res = await axios.get(`${import.meta.env.VITE_BACKEND_URL}/diagrams/get/${currentDiagramId}`);
 
+                // Old rows may carry NULL columns and legacy element shapes;
+                // anything unexpected falls through to the local-copy path.
+                const data = res.data && typeof res.data === "object" ? res.data : null;
+                if (!data || (data.elements !== undefined && !Array.isArray(data.elements))) {
+                    throw new Error("Unexpected diagram payload");
+                }
+                const elements = Array.isArray(data.elements) ? data.elements : [];
+                const connections = Array.isArray(data.connections) ? data.connections : [];
+
                 setElements((prev: DrawElement[]): DrawElement[] => {
-                    const mergedElements = mergeElements(prev, res.data.elements ?? [], currentDiagramId);
+                    const mergedElements = mergeElements(prev, elements, currentDiagramId);
                     return mergedElements;
                 });
 
                 setConnections((prev: Connection[]): Connection[] => {
-                    const mergedConnections = mergeConnections(prev, res.data.connections ?? [], currentDiagramId);
+                    const mergedConnections = mergeConnections(prev, connections, currentDiagramId);
                     return mergedConnections;
                 });
 
-                setDiagramTitle(res.data.title);
+                setDiagramTitle(typeof data.title === "string" ? data.title : null);
             } catch {
                 // Never trap the editor on the loading screen: fall back to
                 // whatever is cached locally (possibly empty) and let the
