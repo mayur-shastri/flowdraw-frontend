@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import type {
-  AssistantContextRef,
-  AssistantMessage,
-  AssistantRuntime,
-} from "../assistant/types";
+import type { AssistantMessage, AssistantRuntime } from "../assistant/types";
 import { createMessageId } from "../assistant/types";
 
 /**
@@ -27,6 +23,22 @@ export function createMockRuntime(
     connected: true,
     send: async (text: string) => {
       stopped = false;
+      // Deterministic failure demo: any prompt containing "fail" errors.
+      if (/fail/i.test(text)) {
+        const id = createMessageId();
+        later(300, () => {
+          onEvent((prev) => [
+            ...prev,
+            {
+              id,
+              role: "assistant",
+              text: "",
+              error: "Mock run failed: tool timed out. Nothing was changed.",
+            },
+          ]);
+        });
+        return;
+      }
       const id = createMessageId();
       onEvent((prev) => [
         ...prev,
@@ -103,7 +115,6 @@ export function loadConversation(): AssistantMessage[] {
 
 export function useAssistantConversation() {
   const [messages, setMessages] = useState<AssistantMessage[]>(loadConversation);
-  const [contextRefs, setContextRefs] = useState<AssistantContextRef[]>([]);
 
   useEffect(() => {
     try {
@@ -115,10 +126,9 @@ export function useAssistantConversation() {
 
   const clear = () => {
     setMessages([]);
-    setContextRefs([]);
   };
 
-  return { messages, setMessages, contextRefs, setContextRefs, clear };
+  return { messages, setMessages, clear };
 }
 
 export function useAutoScroll(dep: unknown) {

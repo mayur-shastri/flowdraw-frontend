@@ -1,14 +1,17 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
+  Box,
   ChevronLeft,
   History,
   Loader2,
+  Paperclip,
   Plus,
   Send,
   Square,
   Wand2,
+  X,
 } from "lucide-react";
-import type { AssistantMessage } from "../../assistant/types";
+import type { AssistantContextRef, AssistantMessage } from "../../assistant/types";
 import {
   createDisconnectedRuntime,
   createMockRuntime,
@@ -21,6 +24,14 @@ interface AssistantPanelProps {
   onWidthChange: (width: number) => void;
   onClose: () => void;
   onGenerateWithAI: () => void;
+  /** Canvas context attached to the composer (stable ids, §8). */
+  contextRefs: AssistantContextRef[];
+  aliveIds: Set<string>;
+  selectionCount: number;
+  onAttachSelection: () => void;
+  onRemoveRef: (entityId: string) => void;
+  onFocusRef: (entityId: string) => void;
+  onHoverRef: (entityId: string | null) => void;
 }
 
 /** Minimal inline Markdown: paragraphs, **bold**, `code`, - lists. */
@@ -57,7 +68,17 @@ function renderMarkdown(text: string, keyPrefix: string) {
   });
 }
 
-function MessageRow({ message }: { message: AssistantMessage }) {
+function MessageRow({
+  message,
+  onRetry,
+  onApplyProposal,
+  onRevertProposal,
+}: {
+  message: AssistantMessage;
+  onRetry?: () => void;
+  onApplyProposal?: (proposalId: string) => void;
+  onRevertProposal?: (proposalId: string) => void;
+}) {
   const isUser = message.role === "user";
   return (
     <div className={isUser ? "flex justify-end" : ""}>
@@ -113,13 +134,43 @@ function MessageRow({ message }: { message: AssistantMessage }) {
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             {message.proposal.summary}
           </p>
-          <p className="mt-1 text-xs font-medium capitalize text-indigo-600 dark:text-indigo-400">
-            {message.proposal.status}
-          </p>
+          {message.proposal.status === "pending" && onApplyProposal && onRevertProposal ? (
+            <div className="mt-2 flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => onApplyProposal(message.proposal!.id)}
+                className="fd-focus h-7 flex-1 rounded-md bg-indigo-600 text-xs font-medium text-white hover:bg-indigo-700"
+              >
+                Apply
+              </button>
+              <button
+                type="button"
+                onClick={() => onRevertProposal(message.proposal!.id)}
+                className="fd-focus h-7 flex-1 rounded-md border border-slate-200 text-xs text-slate-600 hover:bg-white dark:border-slate-700 dark:text-slate-300"
+              >
+                Revert
+              </button>
+            </div>
+          ) : (
+            <p className="mt-1 text-xs font-medium capitalize text-indigo-600 dark:text-indigo-400">
+              {message.proposal.status}
+            </p>
+          )}
         </div>
       )}
       {message.error && (
-        <p className="mt-1 text-xs text-red-600 dark:text-red-400">{message.error}</p>
+        <div className="mt-1 flex items-center gap-2">
+          <p className="flex-1 text-xs text-red-600 dark:text-red-400">{message.error}</p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="fd-focus h-6 shrink-0 rounded-md border border-slate-200 px-2 text-xs text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+            >
+              Retry
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -135,11 +186,20 @@ export function AssistantPanel({
   onWidthChange,
   onClose,
   onGenerateWithAI,
+  contextRefs,
+  aliveIds,
+  selectionCount,
+  onAttachSelection,
+  onRemoveRef,
+  onFocusRef,
+  onHoverRef,
 }: AssistantPanelProps) {
-  const { messages, setMessages, contextRefs, clear } = useAssistantConversation();
+  const { messages, setMessages, clear } = useAssistantConversation();
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<"plan" | "build">("plan");
   const [busy, setBusy] = useState(false);
+  const [refsExpanded, setRefsExpanded] = useState(false);
+  const lastSent = useRef("");
   const scrollRef = useAutoScroll(messages.length);
 
   const runtime = useMemo(
@@ -151,10 +211,8 @@ export function AssistantPanel({
     []
   );
 
-  const send = () => {
-    const text = input.trim();
-    if (!text || busy) return;
-    setInput("");
+  const deliver = (text: string) => {
+    lastSent.current = text;
     setMessages((prev) => [
       ...prev,
       { id: `u-${Date.now()}`, role: "user", text },
@@ -166,6 +224,36 @@ export function AssistantPanel({
     setBusy(true);
     void runtime.send(text, contextRefs).finally(() => setBusy(false));
   };
+
+  const send = () => {
+    const text = input.trim();
+    if (!text || busy) return;
+    setInput("");
+    deliver(text);
+  };
+
+  const retry = (failedId: string) => {
+    if (busy || !lastSent.current) return;
+    setMessages((prev) => prev.filter((m) => m.id !== failedId));
+    deliver(lastSent.current);
+  };
+
+  const setProposalStatus = (proposalId: string, status: "applied" | "reverted") => {
+    if (runtime.applyProposal && status === "applied") {
+      void runtime.applyProposal(proposalId);
+    } else if (runtime.revertProposal && status === "reverted") {
+      void runtime.revertProposal(proposalId);
+    }
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.proposal?.id === proposalId
+          ? { ...m, proposal: { ...m.proposal, status } }
+          : m
+      )
+    );
+  };
+
+  const visibleRefs = refsExpanded ? contextRefs : contextRefs.slice(0, 3);
 
   const startResize = (e: { clientX: number; preventDefault: () => void }) => {
     e.preventDefault();
@@ -242,12 +330,94 @@ export function AssistantPanel({
             </button>
           </div>
         ) : (
-          messages.map((m) => <MessageRow key={m.id} message={m} />)
+          messages.map((m) => (
+            <MessageRow
+              key={m.id}
+              message={m}
+              onRetry={m.error ? () => retry(m.id) : undefined}
+              onApplyProposal={(id) => setProposalStatus(id, "applied")}
+              onRevertProposal={(id) => setProposalStatus(id, "reverted")}
+            />
+          ))
         )}
       </div>
 
       {/* Composer */}
       <div className="shrink-0 border-t border-slate-200 p-3 dark:border-slate-800">
+        {(contextRefs.length > 0 || selectionCount > 0) && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            {selectionCount > 0 && (
+              <button
+                type="button"
+                onClick={onAttachSelection}
+                title={`Attach current selection (${selectionCount}) as context`}
+                className="fd-focus inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-slate-300 px-1.5 text-[11px] text-slate-500 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-600 dark:hover:border-indigo-500"
+              >
+                <Paperclip className="h-3 w-3" />
+                Attach selection
+              </button>
+            )}
+            {visibleRefs.map((ref) => {
+              const alive = aliveIds.has(ref.entityId);
+              return (
+                <span
+                  key={ref.entityId}
+                  role="button"
+                  tabIndex={alive ? 0 : -1}
+                  onMouseEnter={() => alive && onHoverRef(ref.entityId)}
+                  onMouseLeave={() => onHoverRef(null)}
+                  onClick={() => alive && onFocusRef(ref.entityId)}
+                  onKeyDown={(e) => {
+                    if (alive && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      onFocusRef(ref.entityId);
+                    }
+                  }}
+                  title={alive ? "Click to focus · hover highlights on canvas" : "No longer on the canvas"}
+                  className={[
+                    "inline-flex h-6 max-w-44 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[11px]",
+                    alive
+                      ? "border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950 dark:text-indigo-300"
+                      : "border-slate-200 text-slate-400 line-through dark:border-slate-700",
+                  ].join(" ")}
+                >
+                  <Box className="h-3 w-3 shrink-0" />
+                  <span className="fd-ellipsis">{ref.label}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${ref.label} from context`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveRef(ref.entityId);
+                    }}
+                    onMouseEnter={(e) => e.stopPropagation()}
+                    className="fd-focus shrink-0 rounded p-0.5 hover:bg-indigo-100 dark:hover:bg-indigo-900"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              );
+            })}
+            {!refsExpanded && contextRefs.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setRefsExpanded(true)}
+                className="fd-focus inline-flex h-6 items-center rounded-md px-1.5 text-[11px] font-medium text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400"
+              >
+                +{contextRefs.length - 3} more · view all
+              </button>
+            )}
+            {refsExpanded && contextRefs.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setRefsExpanded(false)}
+                className="fd-focus inline-flex h-6 items-center rounded-md px-1.5 text-[11px] font-medium text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400"
+              >
+                Show less
+              </button>
+            )}
+          </div>
+        )}
         <div className="rounded-lg border border-slate-200 focus-within:border-indigo-500 dark:border-slate-700">
           <textarea
             value={input}

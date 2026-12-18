@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ElementType, ArrowPoint, DrawElement, Connection, Point, ElementStyle } from "../types";
 import { useElementOperations } from "../hooks/useElementOperations";
 import { CanvasProvider } from "../contexts/CanvasContext/CanvasProvider";
@@ -6,6 +6,9 @@ import Canvas from "../components/Canvas/Canvas";
 import TextEditor from "../components/TextEditor";
 import { Inspector } from "../components/EditorShell/Inspector";
 import type { GeometryPatch } from "../components/EditorShell/Inspector";
+import { SlashPicker } from "../components/EditorShell/SlashPicker";
+import { buildContextRefs, mergeContextRefs } from "../assistant/contextRefs";
+import type { AssistantContextRef } from "../assistant/types";
 import Toolbar from "../components/Toolbar/Toolbar";
 import ZoomPanel from "../components/ZoomPanel";
 import { getItemLocalStorage, setItemLocalStorage } from "../utils/localStorage";
@@ -83,6 +86,11 @@ function DrawingApp() {
     const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
     const [aiOpen, setAiOpen] = useState(false);
     const [inviteOpen, setInviteOpen] = useState(false);
+    // Assistant context + slash picker (Phase C). Refs hold stable entity
+    // ids; labels resolve live so aliveness is always current.
+    const [contextRefs, setContextRefs] = useState<AssistantContextRef[]>([]);
+    const [slashPos, setSlashPos] = useState<{ x: number; y: number } | null>(null);
+    const cursorRef = useRef({ x: 0, y: 0 });
     const { save: saveDiagram, saving: savingDiagram } = useDiagramSave();
 
     // Warm the component-glyph cache so icons paint on first render.
@@ -339,6 +347,44 @@ function DrawingApp() {
         setLayout(prev => ({ ...prev, activePanel: panel }));
     }, [libraryOpen]);
 
+    const aliveIds = useMemo(
+        () =>
+            new Set([
+                ...elements.filter(el => !el.isDeleted).map(el => el.id),
+                ...connections.filter(c => !c.isDeleted).map(c => c.id),
+            ]),
+        [elements, connections]
+    );
+
+    const handleAttachSelection = useCallback(() => {
+        if (selectedElementIds.length === 0) return;
+        const incoming = buildContextRefs(elements, connections, selectedElementIds);
+        setContextRefs(prev => mergeContextRefs(prev, incoming));
+    }, [elements, connections, selectedElementIds]);
+
+    const handleHoverRef = useCallback((entityId: string | null) => {
+        if (!entityId) {
+            setHoveredElement(null);
+            return;
+        }
+        setHoveredElement(elements.find(el => el.id === entityId && !el.isDeleted) ?? null);
+    }, [elements]);
+
+    const handleFocusRef = useCallback((entityId: string) => {
+        const conn = connections.find(c => c.id === entityId && !c.isDeleted);
+        const target =
+            elements.find(el => el.id === entityId && !el.isDeleted) ??
+            (conn ? elements.find(el => el.id === conn.arrowElementId && !el.isDeleted) : undefined);
+        const canvas = document.getElementById("flowdraw-canvas");
+        if (!target || !canvas) return;
+        const cx = target.x + target.width / 2;
+        const cy = target.y + target.height / 2;
+        setPanOffset({
+            x: canvas.offsetWidth / 2 - cx * scale,
+            y: canvas.offsetHeight / 2 - cy * scale,
+        });
+    }, [elements, connections, scale]);
+
     const handleSelectTool = useCallback((tool: ElementType) => {
         if (isPanning) {
             setIsPanning(false);
@@ -426,6 +472,13 @@ function DrawingApp() {
     }, [scale, panOffset]);
 
     const handleKeyDown = useCallback((e: KeyboardEvent) => {
+        // Slash-command component picker: canvas focused, not panning, not
+        // typing anywhere. Never intercepts text editing or assistant input.
+        if (e.key === '/' && !isPanning && !slashPos && document.activeElement === document.body) {
+            e.preventDefault();
+            setSlashPos({ ...cursorRef.current });
+            return;
+        }
         if (e.key === 'Delete' || e.key === 'Backspace') {
             if (document.activeElement === document.body) {
                 deleteSelectedElements();
@@ -466,7 +519,7 @@ function DrawingApp() {
             setIsPanning(true);
             document.body.style.cursor = 'grab';
         }
-    }, [deleteSelectedElements, duplicateSelectedElements, elements, handleUndo, handleRedo, isPanning, selectedElementIds, setElementsWithUndo]);
+    }, [deleteSelectedElements, duplicateSelectedElements, elements, handleUndo, handleRedo, isPanning, selectedElementIds, setElementsWithUndo, slashPos]);
 
     const handleKeyUp = useCallback((e: KeyboardEvent) => {
         if (e.key === ' ') {
@@ -528,6 +581,9 @@ function DrawingApp() {
     }, [currentDiagramId]);
 
     useEffect(() => {
+        const trackCursor = (e: MouseEvent) => {
+            cursorRef.current = { x: e.clientX, y: e.clientY };
+        };
 
         const handleTouchStart = (e: TouchEvent) => {
             e.preventDefault();
@@ -561,6 +617,7 @@ function DrawingApp() {
         window.addEventListener('mousemove', handleMouseMove);
         window.addEventListener('mouseup', handleMouseUp);
 
+        window.addEventListener('mousemove', trackCursor);
         window.addEventListener('touchstart', handleTouchStart, { passive: false });
         window.addEventListener('touchmove', handleTouchMove, { passive: false });
         window.addEventListener('touchend', handleTouchEnd);
@@ -568,6 +625,7 @@ function DrawingApp() {
 
 
         return () => {
+            window.removeEventListener('mousemove', trackCursor);
             window.removeEventListener('wheel', handleWheel);
             window.removeEventListener('keydown', handleKeyDown);
             window.removeEventListener('keyup', handleKeyUp);
@@ -655,6 +713,13 @@ function DrawingApp() {
                                 onWidthChange={(w) => setLayout(prev => ({ ...prev, assistantWidth: clampAssistantWidth(w) }))}
                                 onClose={() => setLayout(prev => ({ ...prev, assistantOpen: false, activePanel: null }))}
                                 onGenerateWithAI={() => setAiOpen(true)}
+                                contextRefs={contextRefs}
+                                aliveIds={aliveIds}
+                                selectionCount={selectedElementIds.length}
+                                onAttachSelection={handleAttachSelection}
+                                onRemoveRef={(id) => setContextRefs(prev => prev.filter(r => r.entityId !== id))}
+                                onFocusRef={handleFocusRef}
+                                onHoverRef={handleHoverRef}
                             />
                         )}
                         {(layout.activePanel === "layers" || layout.activePanel === "history" || layout.activePanel === "settings") && (
@@ -750,6 +815,15 @@ function DrawingApp() {
                             {...editingText}
                             onSave={handleTextSave}
                             onCancel={() => setEditingText(null)}
+                        />
+                    )}
+                    {slashPos && (
+                        <SlashPicker
+                            x={slashPos.x}
+                            y={slashPos.y}
+                            panOffset={panOffset}
+                            scale={scale}
+                            onClose={() => setSlashPos(null)}
                         />
                     )}
                 </div>
