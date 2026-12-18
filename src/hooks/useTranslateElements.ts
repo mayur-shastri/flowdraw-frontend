@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useCanvasContext } from "../contexts/CanvasContext/CanvasContext";
 import { DrawElement, TranslatingStartState } from "../types";
 import { resolveAnchor } from "../utils/anchors";
-import { frameDescendants, snapTranslate } from "../utils/diagramOps";
+import { frameDescendants } from "../utils/diagramOps";
 
 export function useTranslateElements() {
   const {
@@ -12,18 +12,14 @@ export function useTranslateElements() {
     selectionBox,
     setSelectionBox,
     connections,
-    scale,
   } = useCanvasContext();
 
   const [translationStartPositions, setTranslationStartPositions] =
     useState<Record<string, TranslatingStartState>>({});
 
   const translateElements = (deltaX: number, deltaY: number) => {
-    // Snap the shared delta to nearby edges/centers first; guides render
-    // from the snap module until the pointer commits.
-    const snapped = snapTranslate(elements, selectedElementIds, deltaX, deltaY, 6 / scale);
-    const sdx = snapped.dx;
-    const sdy = snapped.dy;
+    const sdx = deltaX;
+    const sdy = deltaY;
 
     setElements(prevElements => {
       // Members of moved frames follow unless explicitly moved themselves.

@@ -34,7 +34,6 @@ import {
   alignElements,
   bboxUnion,
   bringForward,
-  clearSnapGuides,
   distributeElements,
   duplicateElements,
   sendBackward,
@@ -921,12 +920,10 @@ const Canvas: React.FC = () => {
       }
       setEndpointDrag(null);
       dragBackup.current = null;
-      clearSnapGuides();
     } else if (waypointDrag) {
       // Waypoint positions already tracked the pointer; nothing to snap.
       setWaypointDrag(null);
       dragBackup.current = null;
-      clearSnapGuides();
     } else if (isDrawing && tool === 'arrow' && currentElement?.type === 'arrow') {
       // Commit release-exact geometry: the pointer may have moved since the
       // last mousemove render.
@@ -1039,7 +1036,6 @@ const Canvas: React.FC = () => {
     } else if (isTranslating) {
       setIsTranslating(false);
       setTranslationStartPositions({});
-      clearSnapGuides();
     } else if (isDrawing) {
       if (tool === 'selection' && selectionBox?.isActive) {
         const selectedElements = findElementsInSelectionBox();
