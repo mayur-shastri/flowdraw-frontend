@@ -32,6 +32,7 @@ import { computeArrowPath } from '../../hooks/useRender/renderArrow';
 import { nearestPathSegment } from '../../utils/connectionEdit';
 import {
   alignElements,
+  bboxUnion,
   bringForward,
   clearSnapGuides,
   distributeElements,
@@ -51,7 +52,9 @@ const Canvas: React.FC = () => {
     selectedElementIds,
     setSelectedElementIds,
     scale,
+    setScale,
     panOffset,
+    setPanOffset,
     onTextEdit,
     selectionBox,
     setSelectionBox,
@@ -1135,6 +1138,32 @@ const Canvas: React.FC = () => {
   // Glyphs decode asynchronously; repaint as each one becomes paintable.
   useEffect(() => subscribeIconLoads(() => redrawCanvas()), [redrawCanvas]);
 
+  // Fit-to-content: scale and center the whole diagram in the viewport.
+  useEffect(() => {
+    const onFit = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const union = bboxUnion(
+        elements.filter(el => !el.isDeleted).map(el => ({ x: el.x, y: el.y, width: el.width, height: el.height }))
+      );
+      if (!union || union.width <= 0 || union.height <= 0) return;
+      const pad = 60;
+      const bw = union.width + pad * 2;
+      const bh = union.height + pad * 2;
+      const next = Math.max(
+        0.1,
+        Math.min(5, Math.min(canvas.width / bw, canvas.height / bh, 2))
+      );
+      setScale(next);
+      setPanOffset({
+        x: canvas.width / 2 - (union.x + union.width / 2) * next,
+        y: canvas.height / 2 - (union.y + union.height / 2) * next,
+      });
+    };
+    window.addEventListener("flowdraw:fit", onFit);
+    return () => window.removeEventListener("flowdraw:fit", onFit);
+  }, [elements, setScale, setPanOffset]);
+
   useEffect(() => {
     const onPlace = (e: Event) => {
       const detail = (e as CustomEvent<{ iconId: string; world?: Point }>).detail;
@@ -1218,6 +1247,7 @@ const Canvas: React.FC = () => {
 
       <canvas
         ref={canvasRef}
+        id="flowdraw-canvas"
         className="w-full h-full touch-none"
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}

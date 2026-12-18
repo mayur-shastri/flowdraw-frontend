@@ -485,6 +485,104 @@ export function wrapInFrame(
   return { elements: next, frameId };
 }
 
+/**
+ * Remap every id in an imported diagram to fresh ones, rewriting all internal
+ * references (connector ends, arrow links, frame members, shape back-refs).
+ * Unknown element types are dropped; returns the clean arrays plus counts.
+ */
+export interface ImportResult {
+  elements: DrawElement[];
+  connections: Connection[];
+  imported: number;
+  skipped: number;
+}
+
+const KNOWN_TYPES: ReadonlySet<string> = new Set([
+  "freedraw", "rectangle", "ellipse", "arrow", "line",
+  "diamond", "rhombus", "text", "icon", "frame",
+]);
+
+export function remapImportIds(
+  elements: DrawElement[],
+  connections: Connection[],
+  idFactory: () => string
+): ImportResult {
+  const known = elements.filter((el) => el && KNOWN_TYPES.has(el.type));
+  const skipped = elements.length - known.length;
+  const idMap = new Map<string, string>();
+  for (const el of known) {
+    if (!el.id || idMap.has(el.id)) continue;
+    idMap.set(el.id, idFactory());
+  }
+  const connMap = new Map<string, string>();
+  for (const c of connections) {
+    if (!c || !c.id || !c.arrowElementId || !idMap.has(c.arrowElementId)) continue;
+    connMap.set(c.id, idFactory());
+  }
+  const remappedElements = known
+    .filter((el) => idMap.has(el.id))
+    .map((el): DrawElement => {
+      const next = {
+        ...el,
+        id: idMap.get(el.id)!,
+        isSelected: false,
+        connectionIds: (el.connectionIds ?? [])
+          .map((id) => connMap.get(id))
+          .filter((id): id is string => typeof id === "string"),
+      };
+      if (next.type === "arrow") {
+        const elConnId = (el as { connectionId?: string }).connectionId;
+        const oldConn = connections.find((c) => c.id === elConnId);
+        const newConnId = oldConn ? connMap.get(oldConn.id) : undefined;
+        return {
+          ...next,
+          connectionId: newConnId ?? idFactory(),
+          waypoints: next.waypoints?.map((p) => ({ ...p })),
+          startPoint: { ...next.startPoint },
+          endPoint: { ...next.endPoint },
+        };
+      }
+      if (next.type === "freedraw") {
+        return { ...next, points: (next.points ?? []).map((p) => ({ ...p })) };
+      }
+      if (next.type === "frame") {
+        return {
+          ...next,
+          children: next.children
+            .map((c) => idMap.get(c))
+            .filter((c): c is string => typeof c === "string"),
+        };
+      }
+      return next;
+    });
+  const remappedConnections = connections
+    .filter((c) => connMap.has(c.id))
+    .map((c): Connection => ({
+      ...c,
+      id: connMap.get(c.id)!,
+      arrowElementId: idMap.get(c.arrowElementId) ?? c.arrowElementId,
+      startElementId: c.startElementId ? idMap.get(c.startElementId) : undefined,
+      endElementId: c.endElementId ? idMap.get(c.endElementId) : undefined,
+    }));
+  // Drop connector ends that point outside the import (nothing to attach to).
+  for (const c of remappedConnections) {
+    if (c.startElementId && ![...idMap.values()].includes(c.startElementId)) {
+      c.startElementId = undefined;
+      c.startAngle = undefined;
+    }
+    if (c.endElementId && ![...idMap.values()].includes(c.endElementId)) {
+      c.endElementId = undefined;
+      c.endAngle = undefined;
+    }
+  }
+  return {
+    elements: remappedElements,
+    connections: remappedConnections,
+    imported: remappedElements.length,
+    skipped,
+  };
+}
+
 export type ResizeDirectionKind =
   | "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 

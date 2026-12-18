@@ -144,8 +144,9 @@ export interface CanvasProps {
   selectedElementIds: string[];
   setSelectedElementIds: React.Dispatch<React.SetStateAction<string[]>>;
   scale: number;
-  setScale: (prev: number) => void;
+  setScale: React.Dispatch<React.SetStateAction<number>>;
   panOffset: Point;
+  setPanOffset: React.Dispatch<React.SetStateAction<Point>>;
   onElementComplete: () => void;
   onTextEdit: (element: TextElement) => void;
   hoveredElement: DrawElement | null;

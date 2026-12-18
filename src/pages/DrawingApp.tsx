@@ -510,6 +510,7 @@ function DrawingApp() {
                     scale,
                     setScale,
                     panOffset,
+                    setPanOffset,
                     selectionBox,
                     setSelectionBox,
                     onElementComplete: handleElementComplete,

@@ -10,6 +10,7 @@ import {
   frameDescendants,
   moveWithFrames,
   peekSnapGuides,
+  remapImportIds,
   resizeWithAspect,
   sendBackward,
   snapTranslate,
@@ -248,6 +249,43 @@ describe("frames", () => {
     };
     expect(arr.startPoint).toEqual({ x: 15, y: 15 });
     expect(arr.waypoints).toEqual([{ x: 35, y: 45 }]);
+  });
+});
+
+describe("remapImportIds", () => {
+  it("freshens ids and rewrites every internal reference", () => {
+    n = 500;
+    const withConn = { ...rect("a", 0, 0), connectionIds: ["c1"] };
+    const els = [
+      withConn,
+      arrow("arr", "c1", { x: 100, y: 30 }, { x: 300, y: 30 }),
+      { ...rect("f", 0, 0, 400, 400), type: "frame", children: ["a", "arr"], text: "g" } as DrawElement,
+      { ...rect("x", 0, 0), type: "selection-outline" } as DrawElement,
+    ];
+    const conns = [conn("c1", "arr", "a", undefined)];
+    const result = remapImportIds(els, conns, idFactory);
+    expect(result.imported).toBe(3);
+    expect(result.skipped).toBe(1);
+    const ids = result.elements.map((el) => el.id);
+    expect(ids).not.toContain("a");
+    const newArrow = result.elements.find((el) => el.type === "arrow")!;
+    const newConn = result.connections.find((c) => c.arrowElementId === newArrow.id)!;
+    expect(newArrow.connectionId).toBe(newConn.id);
+    const host = result.elements.find((el) => el.text !== "g" && el.type === "rectangle")!;
+    expect(newConn.startElementId).toBe(host.id);
+    expect(host.connectionIds).toContain(newConn.id);
+    const frame = result.elements.find((el) => el.type === "frame")! as DrawElement & { children: string[] };
+    expect(frame.children).toHaveLength(2);
+    expect(frame.children).toContain(host.id);
+  });
+
+  it("drops ends that point outside the import", () => {
+    n = 600;
+    const els = [arrow("arr", "c1", { x: 0, y: 0 }, { x: 10, y: 10 })];
+    const conns = [conn("c1", "arr", "ghost", undefined)];
+    const result = remapImportIds(els, conns, idFactory);
+    expect(result.connections[0].startElementId).toBeUndefined();
+    expect(result.connections[0].startAngle).toBeUndefined();
   });
 });
 
