@@ -23,27 +23,31 @@ const ZoomPanel: React.FC = () => {
     const MAX_SCALE = 5;
 
     return (
-        <div className="flex items-center absolute bg-white rounded-md border shadow-sm bottom-4 left-8 px-2 py-1 text-sm mx-2">
+        <div className="absolute bottom-3 right-3 z-20 flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white/95 p-1 text-sm shadow-md backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
             <button
                 onClick={()=>{
                     return onClickMinus(ZOOM_STEP, MIN_SCALE);
                 }}
-                className="py-2 px-4 mx-1 font-bold rounded-md text-gray-600 hover:bg-gray-100">
+                className="fd-focus h-8 w-8 rounded-md font-bold text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                title="Zoom out"
+                aria-label="Zoom out">
                 -
             </button>
-            <div className="">
+            <div className="w-12 text-center text-xs tabular-nums text-slate-600 dark:text-slate-300">
                 {Math.round(scale * 100)}%
             </div>
             <button
                 onClick={()=>{
                     return onClickPlus(ZOOM_STEP, MAX_SCALE);
                 }}
-                className="py-2 px-4 mx-1 font-bold rounded-md text-gray-600 hover:bg-gray-100">
+                className="fd-focus h-8 w-8 rounded-md font-bold text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                title="Zoom in"
+                aria-label="Zoom in">
                 +
             </button>
             <button
                 onClick={() => window.dispatchEvent(new Event('flowdraw:fit'))}
-                className="py-2 px-3 mx-1 rounded-md text-gray-600 hover:bg-gray-100"
+                className="fd-focus flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
                 title="Fit to content">
                 <Maximize size={14} />
             </button>

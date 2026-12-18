@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ElementType, ArrowPoint, DrawElement, Connection, Point, ElementStyle } from "../types";
 import { useElementOperations } from "../hooks/useElementOperations";
 import { CanvasProvider } from "../contexts/CanvasContext/CanvasProvider";
 import Canvas from "../components/Canvas/Canvas";
 import TextEditor from "../components/TextEditor";
-import PropertyPanel from "../components/PropertyPanel";
+import { Inspector } from "../components/EditorShell/Inspector";
+import type { GeometryPatch } from "../components/EditorShell/Inspector";
+import { SlashPicker } from "../components/EditorShell/SlashPicker";
+import { buildContextRefs, mergeContextRefs } from "../assistant/contextRefs";
+import type { AssistantContextRef } from "../assistant/types";
 import Toolbar from "../components/Toolbar/Toolbar";
 import ZoomPanel from "../components/ZoomPanel";
 import { getItemLocalStorage, setItemLocalStorage } from "../utils/localStorage";
@@ -12,6 +16,21 @@ import { useDiagramContext } from "../contexts/DiagramContext/DiagramContext";
 import { useNavigate } from "react-router-dom";
 import { useWebsocketSignaling } from "../hooks/useWebsocketSignaling";
 import ButtonGroup from "../components/DrawingApp/ButtonGroup/ButtonGroup";
+import { EditorHeader } from "../components/EditorShell/EditorHeader";
+import type { SaveStatus } from "../components/EditorShell/EditorHeader";
+import { ActivityBar } from "../components/EditorShell/ActivityBar";
+import { CanvasUndoRedo } from "../components/EditorShell/CanvasUndoRedo";
+import { LibraryFlyout } from "../components/EditorShell/LibraryFlyout";
+import { AssistantPanel } from "../components/Assistant/AssistantPanel";
+import { HistoryPanel, LayersPanel, SettingsPanel } from "../components/EditorShell/SidePanels";
+import {
+    clampAssistantWidth,
+    loadLayout,
+    resetLayout,
+    saveLayout,
+} from "../editor/layout";
+import type { SidePanelId } from "../editor/layout";
+import { useDiagramSave } from "../hooks/useDiagramSave";
 import { supabase } from "../utils/supabaseClient";
 import { toast } from "sonner";
 import axios from "axios";
@@ -19,7 +38,6 @@ import Loading from "./Loading";
 import { mergeElements } from "../webrtc/mergeElements";
 import { mergeConnections } from "../webrtc/mergeConnections";
 import { alignElements, distributeElements, moveWithFrames } from "../utils/diagramOps";
-import ComponentLibrary from "../components/ComponentLibrary";
 import { TECH_ICONS } from "../icons/techIcons";
 import { preloadIcons } from "../icons/iconImageCache";
 
@@ -61,6 +79,19 @@ function DrawingApp() {
     const [elements, setElements] = useState<DrawElement[]>(initializeElements);
     const [connections, setConnections] = useState<Connection[]>(initializeConnections);
     const [libraryOpen, setLibraryOpen] = useState(true);
+
+    // Editor shell state: panel layout persists across reloads; canvas
+    // state (zoom, pan, selection, diagram) is untouched by shell changes.
+    const [layout, setLayout] = useState(loadLayout);
+    const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+    const [aiOpen, setAiOpen] = useState(false);
+    const [inviteOpen, setInviteOpen] = useState(false);
+    // Assistant context + slash picker (Phase C). Refs hold stable entity
+    // ids; labels resolve live so aliveness is always current.
+    const [contextRefs, setContextRefs] = useState<AssistantContextRef[]>([]);
+    const [slashPos, setSlashPos] = useState<{ x: number; y: number } | null>(null);
+    const cursorRef = useRef({ x: 0, y: 0 });
+    const { save: saveDiagram, saving: savingDiagram } = useDiagramSave();
 
     // Warm the component-glyph cache so icons paint on first render.
     useEffect(() => {
@@ -272,6 +303,104 @@ function DrawingApp() {
         setActiveTool('selection');
     }, []);
 
+    // Shell: apply theme, persist layout. Canvas state is never touched here.
+    useEffect(() => {
+        document.documentElement.classList.toggle("dark", layout.theme === "dark");
+        saveLayout(layout);
+    }, [layout]);
+
+    const handleSave = useCallback(async () => {
+        setSaveStatus("saving");
+        const ok = await saveDiagram(diagramTitle ?? "");
+        setSaveStatus(ok ? "saved" : "error");
+    }, [saveDiagram, diagramTitle]);
+
+    const handleRename = useCallback(async (title: string) => {
+        if (title.trim() === (diagramTitle ?? "")) return;
+        setSaveStatus("saving");
+        const ok = await saveDiagram(title);
+        if (ok) {
+            setDiagramTitle(title.trim());
+            setSaveStatus("saved");
+        } else {
+            setSaveStatus("error");
+        }
+    }, [saveDiagram, diagramTitle]);
+
+    const handleRailSelect = useCallback((panel: SidePanelId | null) => {
+        if (panel === "components") {
+            const next = !libraryOpen;
+            setLibraryOpen(next);
+            setLayout(prev => ({
+                ...prev,
+                activePanel: next ? "components" : (prev.activePanel === "components" ? null : prev.activePanel),
+            }));
+            return;
+        }
+        if (panel === "assistant") {
+            setLayout(prev => {
+                const open = !(prev.activePanel === "assistant" && prev.assistantOpen);
+                return { ...prev, assistantOpen: open, activePanel: open ? "assistant" : null };
+            });
+            return;
+        }
+        setLayout(prev => ({ ...prev, activePanel: panel }));
+    }, [libraryOpen]);
+
+    const aliveIds = useMemo(
+        () =>
+            new Set([
+                ...elements.filter(el => !el.isDeleted).map(el => el.id),
+                ...connections.filter(c => !c.isDeleted).map(c => c.id),
+            ]),
+        [elements, connections]
+    );
+
+    const handleAttachSelection = useCallback(() => {
+        if (selectedElementIds.length === 0) return;
+        const incoming = buildContextRefs(elements, connections, selectedElementIds);
+        setContextRefs(prev => mergeContextRefs(prev, incoming));
+    }, [elements, connections, selectedElementIds]);
+
+    const handleHoverRef = useCallback((entityId: string | null) => {
+        if (!entityId) {
+            setHoveredElement(null);
+            return;
+        }
+        setHoveredElement(elements.find(el => el.id === entityId && !el.isDeleted) ?? null);
+    }, [elements]);
+
+    const handleFocusRef = useCallback((entityId: string) => {
+        const conn = connections.find(c => c.id === entityId && !c.isDeleted);
+        const target =
+            elements.find(el => el.id === entityId && !el.isDeleted) ??
+            (conn ? elements.find(el => el.id === conn.arrowElementId && !el.isDeleted) : undefined);
+        const canvas = document.getElementById("flowdraw-canvas");
+        if (!target || !canvas) return;
+        const cx = target.x + target.width / 2;
+        const cy = target.y + target.height / 2;
+        setPanOffset({
+            x: canvas.offsetWidth / 2 - cx * scale,
+            y: canvas.offsetHeight / 2 - cy * scale,
+        });
+    }, [elements, connections, scale]);
+
+    const handleSelectTool = useCallback((tool: ElementType) => {
+        if (isPanning) {
+            setIsPanning(false);
+            document.body.style.cursor = "default";
+        }
+        setActiveTool(tool);
+    }, [isPanning]);
+
+    const handleTogglePan = useCallback(() => {
+        setIsPanning(prev => {
+            const next = !prev;
+            document.body.style.cursor = next ? "grab" : "default";
+            return next;
+        });
+    }, []);
+
     // Slice 4: routing style lives on the arrow element, so it persists,
     // undoes, and syncs like any other element field.
     const updateRouting = useCallback((routing: 'orthogonal' | 'straight' | 'curved') => {
@@ -310,6 +439,15 @@ function DrawingApp() {
         ));
     }, [selectedElementIds, setElementsWithUndo]);
 
+    const updateSingleGeometry = useCallback((patch: GeometryPatch) => {
+        if (selectedElementIds.length !== 1) return;
+        setElementsWithUndo(prev => prev.map(el =>
+            el.id === selectedElementIds[0] && !el.isDeleted
+                ? { ...el, ...patch }
+                : el
+        ));
+    }, [selectedElementIds, setElementsWithUndo]);
+
     const alignSelection = useCallback((mode: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom') => {
         setElementsWithUndo(prev => alignElements(prev, selectedElementIds, mode));
     }, [selectedElementIds, setElementsWithUndo]);
@@ -334,6 +472,13 @@ function DrawingApp() {
     }, [scale, panOffset]);
 
     const handleKeyDown = useCallback((e: KeyboardEvent) => {
+        // Slash-command component picker: canvas focused, not panning, not
+        // typing anywhere. Never intercepts text editing or assistant input.
+        if (e.key === '/' && !isPanning && !slashPos && document.activeElement === document.body) {
+            e.preventDefault();
+            setSlashPos({ ...cursorRef.current });
+            return;
+        }
         if (e.key === 'Delete' || e.key === 'Backspace') {
             if (document.activeElement === document.body) {
                 deleteSelectedElements();
@@ -374,7 +519,7 @@ function DrawingApp() {
             setIsPanning(true);
             document.body.style.cursor = 'grab';
         }
-    }, [deleteSelectedElements, duplicateSelectedElements, elements, handleUndo, handleRedo, isPanning, selectedElementIds, setElementsWithUndo]);
+    }, [deleteSelectedElements, duplicateSelectedElements, elements, handleUndo, handleRedo, isPanning, selectedElementIds, setElementsWithUndo, slashPos]);
 
     const handleKeyUp = useCallback((e: KeyboardEvent) => {
         if (e.key === ' ') {
@@ -436,6 +581,9 @@ function DrawingApp() {
     }, [currentDiagramId]);
 
     useEffect(() => {
+        const trackCursor = (e: MouseEvent) => {
+            cursorRef.current = { x: e.clientX, y: e.clientY };
+        };
 
         const handleTouchStart = (e: TouchEvent) => {
             e.preventDefault();
@@ -469,6 +617,7 @@ function DrawingApp() {
         window.addEventListener('mousemove', handleMouseMove);
         window.addEventListener('mouseup', handleMouseUp);
 
+        window.addEventListener('mousemove', trackCursor);
         window.addEventListener('touchstart', handleTouchStart, { passive: false });
         window.addEventListener('touchmove', handleTouchMove, { passive: false });
         window.addEventListener('touchend', handleTouchEnd);
@@ -476,6 +625,7 @@ function DrawingApp() {
 
 
         return () => {
+            window.removeEventListener('mousemove', trackCursor);
             window.removeEventListener('wheel', handleWheel);
             window.removeEventListener('keydown', handleKeyDown);
             window.removeEventListener('keyup', handleKeyUp);
@@ -531,12 +681,134 @@ function DrawingApp() {
                     peerNameRef
                 }}
             >
-                <div className="w-screen h-screen overflow-hidden bg-gray-50 relative">
-                    <div className="flex w-full h-full">
-                        {libraryOpen && <ComponentLibrary />}
-                        <div className="min-w-0 flex-1 h-full relative">
+                <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-gray-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+                    <EditorHeader
+                        diagramTitle={diagramTitle}
+                        saveStatus={saveStatus}
+                        saving={savingDiagram}
+                        onSave={() => void handleSave()}
+                        onRename={(title) => void handleRename(title)}
+                        onShare={() => setInviteOpen(true)}
+                        inspectorOpen={layout.inspectorOpen}
+                        onToggleInspector={() => setLayout(prev => ({ ...prev, inspectorOpen: !prev.inspectorOpen }))}
+                        onResetLayout={() => setLayout(resetLayout())}
+                        trailing={
+                            <ButtonGroup
+                                embedded
+                                diagramTitle={diagramTitle}
+                                inviteOpen={inviteOpen}
+                                onInviteOpenChange={setInviteOpen}
+                            />
+                        }
+                    />
+                    <div className="flex min-h-0 flex-1">
+                        <ActivityBar
+                            activePanel={layout.activePanel}
+                            assistantOpen={layout.assistantOpen}
+                            onSelect={handleRailSelect}
+                        />
+                        {layout.activePanel === "assistant" && layout.assistantOpen && (
+                            <AssistantPanel
+                                width={layout.assistantWidth}
+                                onWidthChange={(w) => setLayout(prev => ({ ...prev, assistantWidth: clampAssistantWidth(w) }))}
+                                onClose={() => setLayout(prev => ({ ...prev, assistantOpen: false, activePanel: null }))}
+                                onGenerateWithAI={() => setAiOpen(true)}
+                                contextRefs={contextRefs}
+                                aliveIds={aliveIds}
+                                selectionCount={selectedElementIds.length}
+                                onAttachSelection={handleAttachSelection}
+                                onRemoveRef={(id) => setContextRefs(prev => prev.filter(r => r.entityId !== id))}
+                                onFocusRef={handleFocusRef}
+                                onHoverRef={handleHoverRef}
+                            />
+                        )}
+                        {(layout.activePanel === "layers" || layout.activePanel === "history" || layout.activePanel === "settings") && (
+                            <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                                <div className="flex h-12 shrink-0 items-center border-b border-slate-200 px-3 dark:border-slate-800">
+                                    <span className="text-sm font-semibold capitalize text-slate-900 dark:text-slate-100">
+                                        {layout.activePanel}
+                                    </span>
+                                    <div className="flex-1" />
+                                    <button
+                                        type="button"
+                                        title="Close panel"
+                                        onClick={() => setLayout(prev => ({ ...prev, activePanel: null }))}
+                                        className="fd-focus flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    >
+                                        ×
+                                    </button>
+                                </div>
+                                {layout.activePanel === "layers" && (
+                                    <LayersPanel
+                                        elements={elements}
+                                        selectedIds={selectedElementIds}
+                                        onSelect={(id) => setSelectedElementIds([id])}
+                                    />
+                                )}
+                                {layout.activePanel === "history" && (
+                                    <HistoryPanel
+                                        undoDepth={undoStack.length}
+                                        redoDepth={redoStack.length}
+                                        onUndo={handleUndo}
+                                        onRedo={handleRedo}
+                                    />
+                                )}
+                                {layout.activePanel === "settings" && (
+                                    <SettingsPanel
+                                        theme={layout.theme}
+                                        onThemeChange={(theme) => setLayout(prev => ({ ...prev, theme }))}
+                                        onResetLayout={() => setLayout(resetLayout())}
+                                    />
+                                )}
+                            </aside>
+                        )}
+                        <div className="relative min-w-0 flex-1 bg-white dark:bg-slate-950">
                             <Canvas />
+                            <LibraryFlyout
+                                open={libraryOpen}
+                                pinned={layout.libraryPinned}
+                                onTogglePin={() => setLayout(prev => ({ ...prev, libraryPinned: !prev.libraryPinned }))}
+                                onClose={() => {
+                                    setLibraryOpen(false);
+                                    setLayout(prev => ({ ...prev, activePanel: prev.activePanel === "components" ? null : prev.activePanel }));
+                                }}
+                                onPlaced={() => {
+                                    if (!layout.libraryPinned) {
+                                        setLibraryOpen(false);
+                                        setLayout(prev => ({ ...prev, activePanel: prev.activePanel === "components" ? null : prev.activePanel }));
+                                    }
+                                }}
+                            />
+                            <Toolbar
+                                activeTool={activeTool}
+                                setActiveTool={handleSelectTool}
+                                panActive={isPanning}
+                                onTogglePan={handleTogglePan}
+                                aiOpen={aiOpen}
+                                onAiOpenChange={setAiOpen}
+                            />
+                            <CanvasUndoRedo
+                                onUndo={handleUndo}
+                                onRedo={handleRedo}
+                                canUndo={undoStack.length > 0}
+                                canRedo={redoStack.length > 0}
+                            />
+                            <ZoomPanel />
                         </div>
+                        {layout.inspectorOpen && selectedElements.length > 0 && (
+                            <Inspector
+                                selectedElements={selectedElements}
+                                onStyleChange={updateStyle}
+                                onDelete={deleteSelectedElements}
+                                onRoutingChange={updateRouting}
+                                onLineStyleChange={updateLineStyle}
+                                onStartArrowChange={updateStartArrow}
+                                onTextChange={updateText}
+                                onPatchGeometry={updateSingleGeometry}
+                                onAlign={alignSelection}
+                                onDistribute={distributeSelection}
+                            />
+                        )}
                     </div>
                     {editingText && (
                         <TextEditor
@@ -545,31 +817,15 @@ function DrawingApp() {
                             onCancel={() => setEditingText(null)}
                         />
                     )}
-                    {selectedElements.length > 0 && (
-                        <PropertyPanel
-                            selectedElements={selectedElements}
-                            onStyleChange={updateStyle}
-                            onDelete={deleteSelectedElements}
-                            onRoutingChange={updateRouting}
-                            onLineStyleChange={updateLineStyle}
-                            onStartArrowChange={updateStartArrow}
-                            onTextChange={updateText}
-                            onAlign={alignSelection}
-                            onDistribute={distributeSelection}
+                    {slashPos && (
+                        <SlashPicker
+                            x={slashPos.x}
+                            y={slashPos.y}
+                            panOffset={panOffset}
+                            scale={scale}
+                            onClose={() => setSlashPos(null)}
                         />
                     )}
-                    <Toolbar
-                        activeTool={activeTool}
-                        setActiveTool={setActiveTool}
-                        onUndo={handleUndo}
-                        onRedo={handleRedo}
-                        canUndo={undoStack.length > 0}
-                        canRedo={redoStack.length > 0}
-                        libraryOpen={libraryOpen}
-                        onToggleLibrary={() => setLibraryOpen((v) => !v)}
-                    />
-                    <ButtonGroup diagramTitle={diagramTitle} />
-                    <ZoomPanel />
                 </div>
             </CanvasProvider>
     );

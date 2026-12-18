@@ -5,11 +5,11 @@ import { useCanvasContext } from "../../../contexts/CanvasContext/CanvasContext"
 import { supabase } from "../../../utils/supabaseClient";
 import { toast } from "sonner";
 import axios from "axios";
-import { getItemLocalStorage } from "../../../utils/localStorage";
 import GradientButton from "../../Buttons/GradientButton";
 import { exportDiagramSvg } from "../../../utils/exportSvg";
 import { remapImportIds } from "../../../utils/diagramOps";
 import { generateId } from "../../../utils/helpers";
+import { useDiagramSave } from "../../../hooks/useDiagramSave";
 
 const accessLevels = [
   { value: "VIEW", label: "Viewer" },
@@ -18,16 +18,28 @@ const accessLevels = [
 
 type ButtonGroupProps = {
     diagramTitle : string | null;
+    /** Static in-header rendering instead of the floating trigger. */
+    embedded?: boolean;
+    /** Controlled invite modal (lets the header Share button open it). */
+    inviteOpen?: boolean;
+    onInviteOpenChange?: (open: boolean) => void;
 };
 
-const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
+const ButtonGroup: React.FC<ButtonGroupProps> = ({
+  diagramTitle,
+  embedded = false,
+  inviteOpen: controlledInviteOpen,
+  onInviteOpenChange,
+}) => {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const [menuOpen, setMenuOpen] = useState(false);
 
-  // Invite modal state/logic
-  const [showInvite, setShowInvite] = useState(false);
+  // Invite modal state/logic (controlled from the shell when provided)
+  const [internalInviteOpen, setInternalInviteOpen] = useState(false);
+  const showInvite = controlledInviteOpen ?? internalInviteOpen;
+  const setShowInvite = onInviteOpenChange ?? setInternalInviteOpen;
   const [email, setEmail] = useState("");
   const [access, setAccess] = useState("VIEW");
   const [sendingInvite, setSendingInvite] = useState(false);
@@ -35,9 +47,9 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
   // Save modal state/logic
   const [showSave, setShowSave] = useState(false);
   const [newTitle, setNewTitle] = useState(diagramTitle);            // <-- CHANGED: single input only
-  const [saving, setSaving] = useState(false);
+  const { save, saving } = useDiagramSave();
 
-  const { currentDiagramId } = useDiagramContext(); // <-- CHANGED: get title
+  const { currentDiagramId } = useDiagramContext();
   const { elements, connections, setElements, setConnections, setSelectedElementIds } =
     useCanvasContext();
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -143,56 +155,14 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
     };
   }, [menuOpen]);
 
-  // Save logic — always passes updatedTitle from the textbox
-  const doSave = useCallback(
-    async () => {
-      try {
-        if (!currentDiagramId) return;
-        if (!newTitle.trim()) {
-          toast.error("Please enter a name for the diagram.");
-          return;
-        }
-
-        setSaving(true);
-
-        const {
-          data: { session },
-          error: sessionError,
-        } = await supabase.auth.getSession();
-        if (sessionError || !session) {
-          toast.error(sessionError?.message || "User not authenticated");
-          return;
-        }
-
-        const accessToken = session.access_token;
-        axios.defaults.headers.common["Authorization"] = `Bearer ${accessToken}`;
-
-        const payload = {
-          updatedElements: getItemLocalStorage(`${currentDiagramId}_elements`),
-          updatedConnections: getItemLocalStorage(`${currentDiagramId}_connections`),
-          updatedTitle: newTitle.trim(),                       // <-- CHANGED: always include
-        };
-
-        const response = await axios.patch(
-          `${import.meta.env.VITE_BACKEND_URL}/diagrams/${currentDiagramId}/update`,
-          payload
-        );
-
-        if (response.status !== 200) {
-          toast.error("Failed to save diagram");
-        } else {
-          toast.success("Diagram saved successfully");
-          setShowSave(false);
-          setNewTitle("");
-        }
-      } catch (err: any) {
-        toast.error(err?.response?.data?.message || "Failed to save diagram");
-      } finally {
-        setSaving(false);
-      }
-    },
-    [currentDiagramId, newTitle]
-  );
+  // Save logic lives in useDiagramSave so the header shares one code path.
+  const doSave = useCallback(async () => {
+    const ok = await save(newTitle ?? "");
+    if (ok) {
+      setShowSave(false);
+      setNewTitle("");
+    }
+  }, [save, newTitle]);
 
   // Invite logic
   const handleInviteSubmit = async (e: React.FormEvent) => {
@@ -229,7 +199,7 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
   };
 
   return (
-    <div className="fixed top-4 right-4 z-40">
+    <div className={embedded ? "relative" : "fixed top-4 right-4 z-40"}>
       {/* Trigger */}
       <button
         ref={triggerRef}
@@ -238,8 +208,10 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
         aria-expanded={menuOpen}
         className={[
           "inline-flex items-center justify-center",
-          "rounded-lg border border-slate-200 bg-white/90 backdrop-blur px-3 py-2 shadow-sm",
-          "hover:bg-white hover:shadow transition",
+          embedded
+            ? "rounded-md px-2 py-2 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+            : "rounded-lg border border-slate-200 bg-white/90 backdrop-blur px-3 py-2 shadow-sm",
+          "hover:shadow transition",
           "focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2",
         ].join(" ")}
         title="Actions"
@@ -255,8 +227,8 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
           role="menu"
           aria-label="Canvas actions"
           className={[
-            "absolute right-0 mt-2 w-56 origin-top-right",
-            "rounded-lg border border-slate-200 bg-white p-1 shadow-lg",
+            "absolute right-0 mt-2 w-56 origin-top-right z-50",
+            "rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900",
           ].join(" ")}
         >
           <button
@@ -265,7 +237,7 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
               closeMenu();
               setShowInvite(true);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50"
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <UserPlus className="h-4 w-4" />
             Invite collaborators…
@@ -279,7 +251,7 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
               setNewTitle(diagramTitle ?? "");           // <-- CHANGED: prefill
               setShowSave(true);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50"
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <SaveIcon className="h-4 w-4" />
             Save diagram
@@ -293,7 +265,7 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
               closeMenu();
               exportSvgFile();
             }}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50"
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <Download className="h-4 w-4" />
             Export SVG
@@ -305,7 +277,7 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
               closeMenu();
               exportPngFile();
             }}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50"
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <ImageDown className="h-4 w-4" />
             Export PNG
@@ -317,7 +289,7 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
               closeMenu();
               exportJsonFile();
             }}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50"
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <FileJson className="h-4 w-4" />
             Export JSON
@@ -329,7 +301,7 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
               closeMenu();
               fileRef.current?.click();
             }}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50"
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <FileUp className="h-4 w-4" />
             Import JSON…
@@ -447,3 +419,4 @@ const ButtonGroup: React.FC<ButtonGroupProps> = ({diagramTitle}) => {
 };
 
 export default ButtonGroup;
+
