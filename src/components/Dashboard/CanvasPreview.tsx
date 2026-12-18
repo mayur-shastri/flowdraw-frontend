@@ -42,6 +42,10 @@ const CanvasPreview: React.FC<CardsPreviewProps> = ({
 
   // Internal view state only used when auto-fit is active or when props not provided
   const [scale, setScale] = useState<number>(1);
+  // Bumped on every container resize so fit + redraw re-run even when the
+  // computed scale/pan are unchanged (React bails out on identical state,
+  // which used to leave a freshly-cleared canvas blank).
+  const [sizeTick, setSizeTick] = useState(0);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const effectiveScale = autoFit || scaleProp == null ? scale : scaleProp;
@@ -176,7 +180,7 @@ const CanvasPreview: React.FC<CardsPreviewProps> = ({
 
     setScale(newScale);
     setPanOffset({ x: newPanOffsetX, y: newPanOffsetY });
-  }, [elements, connections, autoFit]);
+  }, [elements, connections, autoFit, sizeTick]);
 
 
   // Redraw when data or view changes (whether auto-fit or externally controlled)
@@ -202,7 +206,7 @@ const CanvasPreview: React.FC<CardsPreviewProps> = ({
     elements.forEach((el) => renderElement(ctx, el));
 
     ctx.restore();
-  }, [elements, connections, effectiveScale, effectivePan]);
+  }, [elements, connections, effectiveScale, effectivePan, sizeTick]);
 
   // ResizeObserver to re-fit/redraw when the container resizes
   useEffect(() => {
@@ -213,20 +217,13 @@ const CanvasPreview: React.FC<CardsPreviewProps> = ({
       const canvas = canvasRef.current;
       if (!canvas) return;
 
-      // Resize the canvas to the container
+      // Resize the canvas to the container. Setting width/height clears the
+      // bitmap, so always follow with a real state change that re-runs the
+      // fit + draw effects (a same-value nudge would bail out and strand a
+      // blank canvas).
       canvas.width = container.offsetWidth;
       canvas.height = container.offsetHeight;
-
-      // Trigger a re-fit if autoFit is on; otherwise just redraw with current view
-      if (autoFit) {
-        // changing elements state would retrigger; we can explicitly recompute by toggling a state or by
-        // forcing a layout pass—simplest is to copy the same logic via dependency on container size.
-        // Here we just trigger a no-op state update to rerun effects by setting scale to itself.
-        setScale((s) => s);
-      } else {
-        // Force a redraw by nudging pan slightly then back (no visual change)
-        setPanOffset((p) => ({ ...p }));
-      }
+      setSizeTick((t) => t + 1);
     });
 
     ro.observe(container);
