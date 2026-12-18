@@ -3,7 +3,8 @@ import { FreedrawElement } from "../../types";
 export const renderFreedraw = (ctx: CanvasRenderingContext2D, element: FreedrawElement) => {
     const { points } = element;
 
-    if (points.length < 2) return;
+    // Legacy rows can carry null/empty point lists; never crash the frame.
+    if (!Array.isArray(points) || points.length < 2) return;
 
     ctx.beginPath();
     ctx.moveTo(points[0].x, points[0].y);

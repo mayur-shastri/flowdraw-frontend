@@ -12,6 +12,7 @@ import type { AssistantContextRef } from "../assistant/types";
 import Toolbar from "../components/Toolbar/Toolbar";
 import ZoomPanel from "../components/ZoomPanel";
 import { getItemLocalStorage, setItemLocalStorage } from "../utils/localStorage";
+import { normalizeConnection, normalizeElement } from "../utils/legacyNormalize";
 import { useDiagramContext } from "../contexts/DiagramContext/DiagramContext";
 import { useNavigate } from "react-router-dom";
 import { useWebsocketSignaling } from "../hooks/useWebsocketSignaling";
@@ -67,13 +68,21 @@ function DrawingApp() {
     const initializeElements = () => {
         if (!currentDiagramId) return [];
         const stored = getItemLocalStorage(`${currentDiagramId}_elements`);
-        return Array.isArray(stored) ? stored : [];
+        if (!Array.isArray(stored)) return [];
+        // Local caches can hold pre-enrichment shapes; normalize like the
+        // server path so legacy entries can't crash first paint.
+        return stored
+            .map(normalizeElement)
+            .filter((el): el is DrawElement => el !== null);
     };
 
     const initializeConnections = () => {
         if (!currentDiagramId) return [];
         const stored = getItemLocalStorage(`${currentDiagramId}_connections`);
-        return Array.isArray(stored) ? stored : [];
+        if (!Array.isArray(stored)) return [];
+        return stored
+            .map(normalizeConnection)
+            .filter((conn): conn is Connection => conn !== null);
     };
 
     const [elements, setElements] = useState<DrawElement[]>(initializeElements);
