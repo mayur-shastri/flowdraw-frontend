@@ -14,6 +14,7 @@ export interface EditorLayoutPrefs {
   assistantWidth: number;
   activePanel: SidePanelId | null;
   inspectorOpen: boolean;
+  libraryPinned: boolean;
   theme: ThemeMode;
 }
 
@@ -28,6 +29,7 @@ export const DEFAULT_LAYOUT: EditorLayoutPrefs = {
   assistantWidth: ASSISTANT_DEFAULT_WIDTH,
   activePanel: "assistant",
   inspectorOpen: true,
+  libraryPinned: false,
   theme: "light",
 };
 
@@ -75,6 +77,7 @@ export function loadLayout(
         typeof parsed.inspectorOpen === "boolean"
           ? parsed.inspectorOpen
           : DEFAULT_LAYOUT.inspectorOpen,
+      libraryPinned: parsed.libraryPinned === true,
       theme: parsed.theme === "dark" ? "dark" : "light",
     };
   } catch {

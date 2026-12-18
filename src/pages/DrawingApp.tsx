@@ -4,7 +4,8 @@ import { useElementOperations } from "../hooks/useElementOperations";
 import { CanvasProvider } from "../contexts/CanvasContext/CanvasProvider";
 import Canvas from "../components/Canvas/Canvas";
 import TextEditor from "../components/TextEditor";
-import PropertyPanel from "../components/PropertyPanel";
+import { Inspector } from "../components/EditorShell/Inspector";
+import type { GeometryPatch } from "../components/EditorShell/Inspector";
 import Toolbar from "../components/Toolbar/Toolbar";
 import ZoomPanel from "../components/ZoomPanel";
 import { getItemLocalStorage, setItemLocalStorage } from "../utils/localStorage";
@@ -15,6 +16,8 @@ import ButtonGroup from "../components/DrawingApp/ButtonGroup/ButtonGroup";
 import { EditorHeader } from "../components/EditorShell/EditorHeader";
 import type { SaveStatus } from "../components/EditorShell/EditorHeader";
 import { ActivityBar } from "../components/EditorShell/ActivityBar";
+import { CanvasUndoRedo } from "../components/EditorShell/CanvasUndoRedo";
+import { LibraryFlyout } from "../components/EditorShell/LibraryFlyout";
 import { AssistantPanel } from "../components/Assistant/AssistantPanel";
 import { HistoryPanel, LayersPanel, SettingsPanel } from "../components/EditorShell/SidePanels";
 import {
@@ -32,7 +35,6 @@ import Loading from "./Loading";
 import { mergeElements } from "../webrtc/mergeElements";
 import { mergeConnections } from "../webrtc/mergeConnections";
 import { alignElements, distributeElements, moveWithFrames } from "../utils/diagramOps";
-import ComponentLibrary from "../components/ComponentLibrary";
 import { TECH_ICONS } from "../icons/techIcons";
 import { preloadIcons } from "../icons/iconImageCache";
 
@@ -337,14 +339,21 @@ function DrawingApp() {
         setLayout(prev => ({ ...prev, activePanel: panel }));
     }, [libraryOpen]);
 
-    const handleToggleLibrary = useCallback(() => {
-        const next = !libraryOpen;
-        setLibraryOpen(next);
-        setLayout(prev => ({
-            ...prev,
-            activePanel: next ? "components" : (prev.activePanel === "components" ? null : prev.activePanel),
-        }));
-    }, [libraryOpen]);
+    const handleSelectTool = useCallback((tool: ElementType) => {
+        if (isPanning) {
+            setIsPanning(false);
+            document.body.style.cursor = "default";
+        }
+        setActiveTool(tool);
+    }, [isPanning]);
+
+    const handleTogglePan = useCallback(() => {
+        setIsPanning(prev => {
+            const next = !prev;
+            document.body.style.cursor = next ? "grab" : "default";
+            return next;
+        });
+    }, []);
 
     // Slice 4: routing style lives on the arrow element, so it persists,
     // undoes, and syncs like any other element field.
@@ -380,6 +389,15 @@ function DrawingApp() {
         setElementsWithUndo(prev => prev.map(el =>
             el.id === selectedElementIds[0] && !el.isDeleted
                 ? { ...el, text }
+                : el
+        ));
+    }, [selectedElementIds, setElementsWithUndo]);
+
+    const updateSingleGeometry = useCallback((patch: GeometryPatch) => {
+        if (selectedElementIds.length !== 1) return;
+        setElementsWithUndo(prev => prev.map(el =>
+            el.id === selectedElementIds[0] && !el.isDeleted
+                ? { ...el, ...patch }
                 : el
         ));
     }, [selectedElementIds, setElementsWithUndo]);
@@ -679,42 +697,59 @@ function DrawingApp() {
                                 )}
                             </aside>
                         )}
-                        {libraryOpen && <ComponentLibrary />}
                         <div className="relative min-w-0 flex-1 bg-white dark:bg-slate-950">
                             <Canvas />
+                            <LibraryFlyout
+                                open={libraryOpen}
+                                pinned={layout.libraryPinned}
+                                onTogglePin={() => setLayout(prev => ({ ...prev, libraryPinned: !prev.libraryPinned }))}
+                                onClose={() => {
+                                    setLibraryOpen(false);
+                                    setLayout(prev => ({ ...prev, activePanel: prev.activePanel === "components" ? null : prev.activePanel }));
+                                }}
+                                onPlaced={() => {
+                                    if (!layout.libraryPinned) {
+                                        setLibraryOpen(false);
+                                        setLayout(prev => ({ ...prev, activePanel: prev.activePanel === "components" ? null : prev.activePanel }));
+                                    }
+                                }}
+                            />
                             <Toolbar
                                 activeTool={activeTool}
-                                setActiveTool={setActiveTool}
+                                setActiveTool={handleSelectTool}
+                                panActive={isPanning}
+                                onTogglePan={handleTogglePan}
+                                aiOpen={aiOpen}
+                                onAiOpenChange={setAiOpen}
+                            />
+                            <CanvasUndoRedo
                                 onUndo={handleUndo}
                                 onRedo={handleRedo}
                                 canUndo={undoStack.length > 0}
                                 canRedo={redoStack.length > 0}
-                                libraryOpen={libraryOpen}
-                                onToggleLibrary={handleToggleLibrary}
-                                aiOpen={aiOpen}
-                                onAiOpenChange={setAiOpen}
                             />
                             <ZoomPanel />
                         </div>
+                        {layout.inspectorOpen && selectedElements.length > 0 && (
+                            <Inspector
+                                selectedElements={selectedElements}
+                                onStyleChange={updateStyle}
+                                onDelete={deleteSelectedElements}
+                                onRoutingChange={updateRouting}
+                                onLineStyleChange={updateLineStyle}
+                                onStartArrowChange={updateStartArrow}
+                                onTextChange={updateText}
+                                onPatchGeometry={updateSingleGeometry}
+                                onAlign={alignSelection}
+                                onDistribute={distributeSelection}
+                            />
+                        )}
                     </div>
                     {editingText && (
                         <TextEditor
                             {...editingText}
                             onSave={handleTextSave}
                             onCancel={() => setEditingText(null)}
-                        />
-                    )}
-                    {selectedElements.length > 0 && (
-                        <PropertyPanel
-                            selectedElements={selectedElements}
-                            onStyleChange={updateStyle}
-                            onDelete={deleteSelectedElements}
-                            onRoutingChange={updateRouting}
-                            onLineStyleChange={updateLineStyle}
-                            onStartArrowChange={updateStartArrow}
-                            onTextChange={updateText}
-                            onAlign={alignSelection}
-                            onDistribute={distributeSelection}
                         />
                     )}
                 </div>
