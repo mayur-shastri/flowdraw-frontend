@@ -457,6 +457,12 @@ function DrawingApp() {
     }, [selectedElementIds, setElementsWithUndo]);
 
     const handleWheel = useCallback((e: WheelEvent) => {
+        // Shell chrome (panels, header, dialogs, inputs) scrolls natively;
+        // only wheel events over the canvas itself zoom.
+        const target = e.target as HTMLElement | null;
+        if (target?.closest?.("aside, nav, header, [role='dialog'], input, textarea, select")) {
+            return;
+        }
         e.preventDefault();
         const newScale = e.deltaY < 0 ? Math.min(scale * 1.1, 5) : Math.max(scale / 1.1, 0.1);
         const mouseX = e.clientX;
@@ -552,29 +558,39 @@ function DrawingApp() {
 
     useEffect(() => {
         const getDiagramFromDatabase = async () => {
-            const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-            if (sessionError || !session) {
-                toast.error(sessionError?.message || 'User not authenticated');
+            try {
+                const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+                if (sessionError || !session) {
+                    toast.error(sessionError?.message || 'User not authenticated');
+                    return;
+                }
+                if (!currentDiagramId) {
+                    toast.error('No diagram selected');
+                    return;
+                }
+                const accessToken = session.access_token;
+                axios.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
+                const res = await axios.get(`${import.meta.env.VITE_BACKEND_URL}/diagrams/get/${currentDiagramId}`);
+
+                setElements((prev: DrawElement[]): DrawElement[] => {
+                    const mergedElements = mergeElements(prev, res.data.elements ?? [], currentDiagramId);
+                    return mergedElements;
+                });
+
+                setConnections((prev: Connection[]): Connection[] => {
+                    const mergedConnections = mergeConnections(prev, res.data.connections ?? [], currentDiagramId);
+                    return mergedConnections;
+                });
+
+                setDiagramTitle(res.data.title);
+            } catch {
+                // Never trap the editor on the loading screen: fall back to
+                // whatever is cached locally (possibly empty) and let the
+                // user keep working.
+                toast.error('Could not load the diagram from the server. Showing the local copy.');
+            } finally {
                 setLoading(false);
-                return;
             }
-            const accessToken = session.access_token;
-            axios.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
-            const res = await axios.get(`${import.meta.env.VITE_BACKEND_URL}/diagrams/get/${currentDiagramId}`);
-
-            setElements((prev: DrawElement[]): DrawElement[] => {
-                const mergedElements = mergeElements(prev, res.data.elements, currentDiagramId);
-                return mergedElements;
-            });
-
-            setConnections((prev: Connection[]): Connection[] => {
-                const mergedConnections = mergeConnections(prev, res.data.connections, currentDiagramId);
-                return mergedConnections;
-            });
-
-            setDiagramTitle(res.data.title);
-
-            setLoading(false);
         }
 
         getDiagramFromDatabase();

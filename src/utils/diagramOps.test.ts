@@ -4,16 +4,13 @@ import {
   bboxOf,
   bboxUnion,
   bringForward,
-  clearSnapGuides,
   distributeElements,
   duplicateElements,
   frameDescendants,
   moveWithFrames,
-  peekSnapGuides,
   remapImportIds,
   resizeWithAspect,
   sendBackward,
-  snapTranslate,
   wrapInFrame,
   type Box,
 } from "./diagramOps";
@@ -318,29 +315,4 @@ describe("resizeWithAspect", () => {
   });
 });
 
-describe("snapTranslate", () => {
-  const statics = [rect("wall", 300, 0, 100, 100)];
 
-  it("snaps a moving edge to a static edge with a guide", () => {
-    clearSnapGuides();
-    const els = [...statics, rect("mover", 150, 200, 100, 100)];
-    // Right edge at 250; wall left at 300: move +48 -> 298, snap +2.
-    // (Mover sits at y=200 so no horizontal anchor interferes.)
-    const { dx, dy, guides } = snapTranslate(els, ["mover"], 48, 0, 8);
-    expect(dx).toBe(50);
-    expect(dy).toBe(0);
-    expect(guides).toHaveLength(1);
-    expect(guides[0]).toMatchObject({ orientation: "v", position: 300 });
-    expect(peekSnapGuides()).toHaveLength(1);
-  });
-
-  it("ignores anchors beyond the threshold", () => {
-    clearSnapGuides();
-    const els = [...statics, rect("mover", 150, 200, 100, 100)];
-    const { dx, dy, guides } = snapTranslate(els, ["mover"], 10, 3, 8);
-    expect(dx).toBe(10);
-    expect(dy).toBe(3);
-    expect(guides).toHaveLength(0);
-    expect(peekSnapGuides()).toHaveLength(0);
-  });
-});

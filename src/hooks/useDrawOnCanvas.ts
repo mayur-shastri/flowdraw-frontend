@@ -4,7 +4,6 @@ import { DrawElement } from '../types';
 import { defaultStyle } from '../constants';
 import { useRender } from './useRender/useRender';
 import { getConnectionHandlePositions } from '../utils/connectionHandles';
-import { peekSnapGuides } from '../utils/diagramOps';
 
 export function useDrawOnCanvas(canvasRef: React.RefObject<HTMLCanvasElement>, isDrawing: boolean, currentElement : DrawElement | null) {
   const {
@@ -36,26 +35,6 @@ export function useDrawOnCanvas(canvasRef: React.RefObject<HTMLCanvasElement>, i
         ctx.arc(x, y, 1.1, 0, Math.PI * 2);
         ctx.fill();
       }
-    }
-    ctx.restore();
-  };
-
-  const drawSnapGuides = (ctx: CanvasRenderingContext2D) => {
-    const guides = peekSnapGuides();
-    if (guides.length === 0) return;
-    ctx.save();
-    ctx.strokeStyle = '#f43f5e';
-    ctx.lineWidth = 1.2 / scale;
-    for (const guide of guides) {
-      ctx.beginPath();
-      if (guide.orientation === 'v') {
-        ctx.moveTo(guide.position, guide.from);
-        ctx.lineTo(guide.position, guide.to);
-      } else {
-        ctx.moveTo(guide.from, guide.position);
-        ctx.lineTo(guide.to, guide.position);
-      }
-      ctx.stroke();
     }
     ctx.restore();
   };
@@ -138,8 +117,6 @@ export function useDrawOnCanvas(canvasRef: React.RefObject<HTMLCanvasElement>, i
       );
       ctx.restore();
     }
-
-    drawSnapGuides(ctx);
 
     if (selectedElementIds.length > 0 && !isDrawing) {
       drawResizeHandles(ctx);
